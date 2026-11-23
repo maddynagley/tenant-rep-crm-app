@@ -2136,3 +2136,9 @@ test('year-end client gifts: order by Nov 15, send by Dec 10, for secured client
   assert.deepEqual(list.map((r) => r.company.name), ['Acme', 'Dune', 'Uptown']);
   assert.equal(list[0].contact.firstName, 'Pat');
 });
+
+test('working alone: "My partner ... and I are" becomes "I\'m"', () => {
+  assert.equal(L.soloText('My partner {Partner} and I are always happy to be a resource.'), "I'm always happy to be a resource.");
+  assert.equal(L.soloText('My partner Jo Smith and I are always happy to help.'), "I'm always happy to help.");
+  assert.equal(L.soloText('My partner {Partner} and I have closed deals.'), 'I have closed deals.');
+});

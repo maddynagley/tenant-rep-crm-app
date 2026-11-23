@@ -1908,6 +1908,7 @@
     [/\b(?:My partner )?(?:\{Partner\}|[A-Z][\w'-]+ [A-Z][\w'-]+) and I are corporate real estate advisors\b/g, "I'm a corporate real estate advisor"],
     [/\bMy partner (?:\{Partner\}|[A-Z][\w'-]+ [A-Z][\w'-]+) and I are tenant rep brokers\b/g, "I'm a tenant rep broker"],
     [/\bMy partner and I are tenant rep brokers\b/g, "I'm a tenant rep broker"],
+    [/\b[Mm]y partner (?:\{Partner\} |[A-Z][\w'-]+ [A-Z][\w'-]+ )?and I are\b/g, "I'm"],
     [/\b[Mm]y partner (?:\{Partner\} |[A-Z][\w'-]+ [A-Z][\w'-]+ )?and I\b/g, 'I'],
     [/\{Partner\} and I are\b/g, "I'm"],
     [/\{Partner\} and I\b/g, 'I'],
