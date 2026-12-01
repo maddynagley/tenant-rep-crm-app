@@ -1934,6 +1934,12 @@
     return SOLO_REWRITES.reduce((t, [re, to]) => t.replace(re, to), String(text || ''));
   }
 
+  // How the CRM's own drafts end: "Best," and the saved email signature, or just the first name if none is saved.
+  function signOff(ctx, word) {
+    const sig = String(((ctx || {}).me || {}).signature || '').trim();
+    return (word || 'Best') + ',\n' + (sig ? '\n{Signature}' : '{MyFirstName}');
+  }
+
   function fillTemplate(text, ctx) {
     if (isSolo(ctx)) text = soloText(text);
     const c = ctx.company || {};
@@ -1957,6 +1963,7 @@
       LeaseExpiration: exp ? exp.toLocaleDateString('en-US', { month: 'long', year: 'numeric' }) : '',
       MonthsToExpiration: months !== null && months >= 0 ? String(months) : '',
       MyFirstName: String(me.name || '').split(' ')[0],
+      Signature: String(me.signature || '').trim() || String(me.name || '').split(' ')[0],
       MyName: me.name,
       MyFirm: me.firm,
       Partner: ctx.partner || c.partner,
@@ -2414,7 +2421,7 @@
     const deal = ctx.deal && OPEN_STAGES.includes(normalizeDealStage(ctx.deal.stage)) ? ctx.deal : null;
     const last = ctx.lastEmail;
     const months = c.leaseExpiration ? monthsUntil(c.leaseExpiration, ctx.today) : null;
-    const sign = '\n\nBest,\n{MyFirstName}';
+    const sign = '\n\n' + signOff(ctx);
     const fill = (t) => fillTemplate(t, ctx);
     const reSubject = (subj) => 'RE: ' + String(subj || '').replace(/^\s*((re|fw|fwd|reply)\s*:\s*)+/gi, '').trim();
     if (deal) {
@@ -2623,7 +2630,7 @@
       'Hi {FirstName},\n\nHere\'s a quick update on ' + (d.name || 'your search') + ' for the week.\n\n' +
       (done.length ? 'This week:\n' + bullets(done) : 'It was a quieter week on this one. I\'m keeping an eye on the market and will flag anything new that fits.') +
       '\n\nNext steps:\n' + bullets(next) +
-      '\n\nLet me know if anything has changed on your end or if you have any questions.\n\n' + (weekend ? 'Have a great weekend' : 'Best') + ',\n{MyFirstName}';
+      '\n\nLet me know if anything has changed on your end or if you have any questions.\n\n' + signOff(ctx, weekend ? 'Have a great weekend' : 'Best');
     return { subject: (d.name || ctx.company.name) + ' – weekly update (week of ' + week + ')', body: fillTemplate(body, ctx), done, next };
   }
 
@@ -2696,7 +2703,7 @@
   function marketUpdateDraft(ctx) {
     const m = ctx.market;
     const c = ctx.company || {};
-    if (!m) return { subject: fillTemplate('{Company} – market update', ctx), body: fillTemplate('Hi {FirstName},\n\n[Market stats aren\'t loaded for this submarket yet.]\n\nBest,\n{MyFirstName}', ctx), why: 'No market stats on file for this company yet.' };
+    if (!m) return { subject: fillTemplate('{Company} – market update', ctx), body: fillTemplate('Hi {FirstName},\n\n[Market stats aren\'t loaded for this submarket yet.]\n\n' + signOff(ctx), ctx), why: 'No market stats on file for this company yet.' };
     const v = marketValues(m, c);
     const months = c.leaseExpiration ? monthsUntil(c.leaseExpiration, ctx.today) : null;
     const lease =
@@ -2708,7 +2715,7 @@
     const note = extra ? ' ' + extra : '';
     const body =
       'Hi {FirstName},\n\nThe ' + v.Quarter + ' numbers are out, and I thought you\'d want the latest on ' + v.StatsArea + '. ' + v.MarketStat + note + lease +
-      '\n\nHappy to walk you through what this means for your space. Would 15 minutes next week work?\n\nBest,\n{MyFirstName}';
+      '\n\nHappy to walk you through what this means for your space. Would 15 minutes next week work?\n\n' + signOff(ctx);
     return {
       subject: fillTemplate(v.StatsArea + ' ' + v.Quarter + ' market update', ctx),
       body: fillTemplate(body, ctx),
@@ -4646,6 +4653,7 @@
     coachTips,
     TEMPLATE_STEPS,
     fillTemplate,
+    signOff,
     rentMath,
     priorQuote,
     rateText,

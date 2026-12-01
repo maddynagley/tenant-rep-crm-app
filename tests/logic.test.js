@@ -2142,3 +2142,13 @@ test('working alone: "My partner ... and I are" becomes "I\'m"', () => {
   assert.equal(L.soloText('My partner Jo Smith and I are always happy to help.'), "I'm always happy to help.");
   assert.equal(L.soloText('My partner {Partner} and I have closed deals.'), 'I have closed deals.');
 });
+
+test('the CRM\'s own drafts end with the saved signature', () => {
+  const sig = 'Pat Lee\nAssociate\n\nACME REALTY\nM 555-0100';
+  const ctx = { company: { name: 'Acme', building: 'Uptown Park' }, contact: { firstName: 'Sam' }, me: { name: 'Pat Lee', signature: sig }, lastEmail: { subject: 'Hi', date: '2026-11-01' }, today: '2026-12-01' };
+  assert.ok(L.followUpDraft(ctx).body.endsWith('Best,\n\n' + sig));
+  const plain = Object.assign({}, ctx, { me: { name: 'Pat Lee' } });
+  assert.ok(L.followUpDraft(plain).body.endsWith('Best,\nPat'));
+  assert.equal(L.fillTemplate('{Signature}', { me: { name: 'Pat Lee', signature: sig } }), sig);
+  assert.equal(L.fillTemplate('{Signature}', { me: { name: 'Pat Lee' } }), 'Pat');
+});

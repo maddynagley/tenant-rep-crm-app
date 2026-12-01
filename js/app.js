@@ -3023,6 +3023,7 @@
             <label>Follow-up task after an initial email with no reply (days; 0 turns it off)<input name="followUpDays" type="number" min="0" value="${esc(s.followUpDays)}" /></label>
             <label>Social posts per week goal<input name="postsPerWeek" type="number" min="0" value="${esc(s.postsPerWeek)}" /></label>
             <label>Your firm (for email templates)<input name="myFirm" value="${esc(s.myFirm)}" /></label>
+            <label class="wide">Email signature (ends the recommended follow-up, weekly recap and market update drafts; {Signature} in a template)<textarea name="signature" rows="6">${esc(s.signature || '')}</textarea></label>
             <label class="wide">Research team emails (for the quarterly stats request)<input name="researchTeam" value="${esc(s.researchTeam)}" placeholder="name@company.com, name@company.com" /></label>
             <div class="wide"><button class="btn primary" type="submit">Save settings</button></div>
           </form>
@@ -3321,7 +3322,7 @@
     const p = S.get('contacts', contactId) || {};
     const deal = S.get('deals', dealId) || S.all('deals').find((d) => d.companyId === companyId && L.OPEN_STAGES.includes(d.stage));
     const st = S.settings();
-    return { company: c, contact: p, me: { name: st.brokerName, firm: st.myFirm }, partner: (deal && deal.partnerBrokers) || c.partner, rentGrowth: st.rentGrowth, buildingRates: st.buildingRates || {}, deal, market: L.marketStatFor(S.settings().marketStats || [], c, S.settings().marketReports), today: L.todayISO() };
+    return { company: c, contact: p, me: { name: st.brokerName, firm: st.myFirm, signature: st.signature }, partner: (deal && deal.partnerBrokers) || c.partner, rentGrowth: st.rentGrowth, buildingRates: st.buildingRates || {}, deal, market: L.marketStatFor(S.settings().marketStats || [], c, S.settings().marketReports), today: L.todayISO() };
   }
 
   // Who to call and their numbers, with click-to-call, copy, and logging the call.
@@ -5184,7 +5185,7 @@
       e.preventDefault();
       const fd = new FormData(e.target);
       const patch = {};
-      fd.forEach((v, k) => (patch[k] = ['brokerName', 'homeMarket', 'sheetSyncUrl', 'sheetSyncKey', 'researchTeam', 'hubspotBridgeUrl', 'hubspotBridgeKey', 'myFirm'].includes(k) ? String(v).trim() : Number(v)));
+      fd.forEach((v, k) => (patch[k] = ['brokerName', 'homeMarket', 'sheetSyncUrl', 'sheetSyncKey', 'researchTeam', 'hubspotBridgeUrl', 'hubspotBridgeKey', 'myFirm', 'signature'].includes(k) ? String(v).trim() : Number(v)));
       S.saveSettings(patch);
       toast('Settings saved.');
       if (e.target.id === 'settings-form-hubspot' && patch.hubspotBridgeUrl) syncHubSpot(true);
