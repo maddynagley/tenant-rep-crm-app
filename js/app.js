@@ -719,6 +719,12 @@
     return `<div class="empty"><p>${msg}</p>${actions || ''}</div>`;
   }
 
+  // <option>s in <optgroup>s: [{ label, items: [{ value, label }] }].
+  function groupedOptions(groups, selected) {
+    return groups
+      .map((g) => `<optgroup label="${esc(g.label)}">${g.items.map((o) => `<option value="${esc(o.value)}"${o.value === selected ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}</optgroup>`)
+      .join('');
+  }
   function options(list, selected, blank) {
     const opts = blank !== undefined ? [`<option value="">${esc(blank)}</option>`] : [];
     return opts
@@ -3377,11 +3383,13 @@
           ? `<p class="hint">No contact with an email address at ${esc(c.name)} yet. Add one first.</p>`
           : `<div class="form-grid">
           <label>To<span class="draft-to"><select name="contact">${options(people.map((p) => ({ value: p.id, label: contactName(p) + ' <' + p.email + '>' })), contact && contact.id)}</select><button type="button" class="btn small" data-action="copy-draft-to" title="Copy the email address">Copy</button></span></label>
-          <label>Template<select name="template">${options(
-            [{ value: REC_DRAFT, label: 'Recommended follow-up' }]
-              .concat(openDeal ? [{ value: RECAP_DRAFT, label: 'Weekly recap' }] : [])
-              .concat(draftContext(companyId, '', opts.dealId).market ? [{ value: MARKET_DRAFT, label: 'Market update (latest stats)' }] : [])
-              .concat(templates.map((t) => ({ value: t.id, label: t.name + ' (' + t.step + ')' }))),
+          <label>Template<select name="template">${groupedOptions(
+            L.templateMenu(templates, {
+              suggestedId: suggested && suggested.id,
+              builtIns: [{ value: REC_DRAFT, label: 'Recommended follow-up' }]
+                .concat(openDeal ? [{ value: RECAP_DRAFT, label: 'Weekly recap' }] : [])
+                .concat(draftContext(companyId, '', opts.dealId).market ? [{ value: MARKET_DRAFT, label: 'Market update (latest stats)' }] : []),
+            }),
             opts.recap && openDeal ? RECAP_DRAFT : opts.stats ? MARKET_DRAFT : opts.recommended || !suggested ? REC_DRAFT : suggested.id
           )}</select></label>
           <label class="wide">Cc<span class="draft-to"><input name="cc" placeholder="Optional" /><button type="button" class="btn small" data-action="copy-draft-cc" title="Copy the cc addresses">Copy</button></span></label>

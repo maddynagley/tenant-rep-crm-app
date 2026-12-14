@@ -1899,6 +1899,27 @@
 
   const TEMPLATE_STEPS = ['Intro', 'Lease expiration', 'Follow-up', 'Drop-by', 'Market update', 'Other'];
 
+  // The Draft email template list in groups: the suggested template first, then the CRM's own drafts, then each
+  // step (Intro, Lease expiration, Follow-up…) with its templates by name. Inactive templates are left out.
+  function templateMenu(templates, opts) {
+    opts = opts || {};
+    const active = (templates || []).filter((t) => t.active !== false && t.active !== 'false');
+    const item = (t) => ({ value: t.id, label: t.name });
+    const suggested = active.find((t) => t.id === opts.suggestedId);
+    const groups = [];
+    if (suggested) groups.push({ label: 'Suggested', items: [item(suggested)] });
+    if ((opts.builtIns || []).length) groups.push({ label: 'CRM drafts', items: opts.builtIns.slice() });
+    const steps = TEMPLATE_STEPS.concat(active.map((t) => t.step).filter((st) => st && !TEMPLATE_STEPS.includes(st)));
+    Array.from(new Set(steps)).forEach((step) => {
+      const items = active
+        .filter((t) => t !== suggested && (t.step || 'Other') === step)
+        .sort((a, b) => String(a.name).localeCompare(String(b.name)))
+        .map(item);
+      if (items.length) groups.push({ label: step, items });
+    });
+    return groups;
+  }
+
   // Fills {Placeholders} from the company, contact and your settings. A missing value becomes "[Name]" so it
   // stands out in the draft.
   // Working a deal alone: the partner wording in a template switches to first person. A partner of "None" (or
@@ -4652,6 +4673,7 @@
     researchRequestEmail,
     coachTips,
     TEMPLATE_STEPS,
+    templateMenu,
     fillTemplate,
     signOff,
     rentMath,

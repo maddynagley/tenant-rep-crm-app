@@ -2152,3 +2152,23 @@ test('the CRM\'s own drafts end with the saved signature', () => {
   assert.equal(L.fillTemplate('{Signature}', { me: { name: 'Pat Lee', signature: sig } }), sig);
   assert.equal(L.fillTemplate('{Signature}', { me: { name: 'Pat Lee' } }), 'Pat');
 });
+
+test('templateMenu groups templates by step with the suggested one first', () => {
+  const t = [
+    { id: 'b', name: 'Building intro', step: 'Intro' },
+    { id: 'a', name: 'A lease note', step: 'Lease expiration' },
+    { id: 'f2', name: 'Zed follow-up', step: 'Follow-up' },
+    { id: 'f1', name: 'Alpha follow-up', step: 'Follow-up' },
+    { id: 'x', name: 'Old one', step: 'Intro', active: false },
+    { id: 'o', name: 'Odd', step: 'Custom' },
+  ];
+  const g = L.templateMenu(t, { suggestedId: 'a', builtIns: [{ value: '__rec', label: 'Recommended follow-up' }] });
+  assert.deepEqual(g.map((x) => [x.label, x.items.map((i) => i.value)]), [
+    ['Suggested', ['a']],
+    ['CRM drafts', ['__rec']],
+    ['Intro', ['b']],
+    ['Follow-up', ['f1', 'f2']],
+    ['Custom', ['o']],
+  ]);
+  assert.deepEqual(L.templateMenu(t, {}).map((x) => x.label), ['Intro', 'Lease expiration', 'Follow-up', 'Custom']);
+});
