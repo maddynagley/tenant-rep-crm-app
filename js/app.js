@@ -356,7 +356,7 @@
   FIELDS.templates = [
     { key: 'name', label: 'Template name (shows in Outreach results)', required: true, wide: true },
     { key: 'step', label: 'When to use it', type: 'select', options: L.TEMPLATE_STEPS },
-    { key: 'active', label: 'Active (offered when drafting)', type: 'checkbox' },
+    { key: 'active', label: 'Active (offered when drafting; untick to retire it)', type: 'checkbox' },
     { key: 'buildings', label: 'Suggest first for tenants at (buildings or addresses, comma-separated)', wide: true },
     { key: 'subject', label: 'Subject', wide: true },
     { key: 'body', label: 'Body', type: 'textarea', wide: true, rows: 14 },
@@ -1451,12 +1451,10 @@
       body = `<p class="hint">Use placeholders like {FirstName}, {Company}, {Building}, {Submarket}, {LeaseExpiration}, {MonthsToExpiration}, {SF}, {MyFirstName} and {MyFirm}. Market stats placeholders like {MarketStat}, {Vacancy}, {VacancyChange} and {AskingRent} fill in from the latest Research numbers for the company's submarket (see Research). For rent emails, {Rate}, {CompBuilding}, {MonthlyRent}, {AnnualRent}, {AnnualIncrease} and {MeetingDay} become fill-ins in the Draft email window: type the quoted rate and the rent math is done for you. So does any [bracketed note]. They fill in when you click Draft email on a company or on Today. Results come from emails tagged with the template's name.</p>
         ${
           list.length
-            ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Template</th><th>When</th><th>Subject</th><th class="right">Sent</th><th class="right">Response rate</th></tr></thead><tbody>${list
-                .map((t) => {
-                  const r = stats[t.name];
-                  return `<tr class="clickable" data-action="edit" data-col="templates" data-id="${esc(t.id)}"><td><strong>${esc(t.name)}</strong> ${t.active === false ? badge('Inactive', 'gray') : ''}<div class="sub clamp">${esc(t.body)}</div></td><td>${esc(t.step)}</td><td>${esc(t.subject)}</td><td class="right">${r ? r.sent : 0}</td><td class="right">${r && r.sent ? `<strong>${pct(r.responseRate)}</strong>` : '<span class="muted">—</span>'}</td></tr>`;
-                })
-                .join('')}</tbody></table></div>`
+            ? templateTable(list.filter((t) => t.active !== false), stats) +
+              (list.some((t) => t.active === false)
+                ? `<details class="retired-templates"><summary>Retired templates (${list.filter((t) => t.active === false).length})</summary><p class="hint">Kept here with their reply stats but left out of the Draft email list. Restore one to offer it again.</p>${templateTable(list.filter((t) => t.active === false), stats, true)}</details>`
+                : '')
             : emptyState('No templates yet.', '<button class="btn primary" data-action="new" data-col="templates">+ Template</button>')
         }`;
     }
@@ -1475,6 +1473,17 @@
         ${f.tab === 'outreach' ? '' : `<input type="search" placeholder="Search title, submarket, partner…" value="${esc(f.q)}" data-filter="marketing.q" id="f-marketing-q" />`}
       </div>
       ${body}`;
+  }
+
+  // Email templates with their sends and reply rate; retired ones get a Restore button.
+  function templateTable(list, stats, retired) {
+    if (!list.length) return emptyState('No active templates. Restore one below or add a new one.');
+    return `<div class="table-wrap"><table class="tbl"><thead><tr><th>Template</th><th>When</th><th>Subject</th><th class="right">Sent</th><th class="right">Response rate</th>${retired ? '<th></th>' : ''}</tr></thead><tbody>${list
+      .map((t) => {
+        const r = stats[t.name];
+        return `<tr class="clickable" data-action="edit" data-col="templates" data-id="${esc(t.id)}"><td><strong>${esc(t.name)}</strong><div class="sub clamp">${esc(t.body)}</div></td><td>${esc(t.step)}</td><td>${esc(t.subject)}</td><td class="right">${r ? r.sent : 0}</td><td class="right">${r && r.sent ? `<strong>${pct(r.responseRate)}</strong>` : '<span class="muted">—</span>'}</td>${retired ? `<td class="right"><button class="btn small" data-action="restore-template" data-id="${esc(t.id)}">Restore</button></td>` : ''}</tr>`;
+      })
+      .join('')}</tbody></table></div>`;
   }
 
   // Quarterly Research stats by submarket: they feed the {MarketStat}-style template placeholders.
@@ -4738,6 +4747,13 @@
           return render();
         case 'find-past-quotes':
           return findQuotesInPastEmails();
+        case 'restore-template': {
+          e.preventDefault();
+          e.stopPropagation();
+          S.upsert('templates', { id: d.id, active: true });
+          toast('Restored. It\'s back in the Draft email list.');
+          return render();
+        }
         case 'delete-quote': {
           const rates = Object.assign({}, S.settings().buildingRates || {});
           const r = rates[d.key];

@@ -529,3 +529,5 @@ dialog:has(.wide-dialog) { width: min(920px, calc(100vw - 24px)); }
 td.quote-asset { width: 9rem; }
 td.quote-asset select.inline.quiet { width: 7.5em; min-width: 0; }
 td.quote-asset .sub { white-space: nowrap; }
+.retired-templates { margin-top: 16px; }
+.retired-templates > summary { cursor: pointer; font-weight: 600; color: var(--muted); padding: 6px 0; }
