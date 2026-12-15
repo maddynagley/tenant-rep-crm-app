@@ -2308,7 +2308,7 @@
   //   freeRentMonths, parkingRatio, clearHeight, dockDoors, landlord, yearBuilt, buildingSF, submarket, notes }.
   // Two layouts are understood: a summary table (a header row such as Property · Address · Available SF · Rate ·
   // OpEx, then one row per building) and one building per page with labeled values ("Rental Rate: $28.50 NNN").
-  const SURVEY_ADDRESS = /\b\d{2,6}[A-Z]?(?:-\d+)?\s+(?:[NSEW]\.?\s+)?(?:[A-Za-z0-9.'&-]+\s+){0,5}?(?:St(?:reet)?|R(?:oa)?d|Ave(?:nue)?|P(?:ar)?kwy|Pky|Parkway|Blvd|Boulevard|Dr(?:ive)?|Way|Cir(?:cle)?|Pl(?:ace)?|Lane|Ln|Hwy|Highway|Ct|Court|Trl|Trail|Ter(?:race)?|Sq(?:uare)?|Plz|Plaza|Run|Pass|Row|Loop|Xing|Crossing|Pt|Point|Ctr|Center)\b\.?(?:\s+(?:NE|NW|SE|SW|N|S|E|W)\b\.?)?/i;
+  const SURVEY_ADDRESS = /\b\d{1,6}[A-Z]?(?:-\d+)?\s+(?:[NSEW]\.?\s+)?(?:[A-Za-z0-9.'&-]+\s+){0,5}?(?:St(?:reet)?|R(?:oa)?d|Ave(?:nue)?|P(?:ar)?kwy|Pky|Parkway|Blvd|Boulevard|Dr(?:ive)?|Way|Cir(?:cle)?|Pl(?:ace)?|Lane|Ln|Hwy|Highway|Ct|Court|Trl|Trail|Ter(?:race)?|Sq(?:uare)?|Plz|Plaza|Run|Pass|Row|Loop|Xing|Crossing|Pt|Point|Ctr|Center)\b\.?(?:\s+(?:NE|NW|SE|SW|N|S|E|W)\b\.?)?/i;
   const SURVEY_COLUMNS = [
     ['buildingSF', /building\s*(size|sf|rsf)|\brba\b|bldg\.?\s*(size|sf)|total\s+(building\s+)?sf/i],
     ['availableSF', /avail|space\s*(sf|size)|\bsf\b|\brsf\b|^size$|sq\.?\s*f/i],
@@ -2347,9 +2347,13 @@
   }
   // "12,345", "2,000 - 12,000 SF": the largest figure (a contiguous block), with any range noted.
   function surveySF(text) {
+    text = String(text || '')
+      .replace(/\b(?:suites?|ste\.?|floors?|fl\.?|units?|bldg\.?|building)\s*#?\s*\d+[a-z]?\b/gi, ' ')
+      .replace(/\b\d+\s*(?:st|nd|rd|th)\b/gi, ' ');
     const nums = (String(text || '').match(/\d{1,3}(?:,\d{3})+|\d{3,7}/g) || []).map((x) => Number(x.replace(/,/g, ''))).filter((n) => n >= 100);
     if (!nums.length) return null;
-    return { sf: Math.max(...nums), range: nums.length > 1 ? nums.map(fmtNumber).join('–') : '' };
+    const sorted = nums.slice().sort((a, b) => a - b);
+    return { sf: sorted[sorted.length - 1], range: nums.length > 1 ? fmtNumber(sorted[0]) + '–' + fmtNumber(sorted[sorted.length - 1]) : '' };
   }
   function surveyMoney(text) {
     const m = String(text || '').match(/\$\s*(\d+(?:\.\d{1,2})?)/) || String(text || '').match(/^\s*(\d+(?:\.\d{1,2})?)\s*$/);
@@ -2397,7 +2401,7 @@
     const out = {};
     Object.keys(rec).forEach((k) => rec[k] !== undefined && rec[k] !== null && rec[k] !== '' && (out[k] = rec[k]));
     if (!out.assetClass) {
-      const t = [out.notes, out.building].join(' ');
+      const t = String(out.building || '');
       out.assetClass = out.clearHeight || out.dockDoors || /industrial|warehouse|distribution|logistics|flex/i.test(t) ? 'Industrial' : 'Office';
     }
     if (out.askingRate && !out.quoteBasis) out.basisStated = false;
@@ -2475,7 +2479,9 @@
   const SURVEY_LABELS = {
     askingRate: /(?:asking|rental|lease|quoted|base)\s*(?:rent|rate)|\brent(?:al)?\s*(?:rate)?\s*[:$]|\brate\s*[:$]/i,
     opex: /op(?:erating)?\.?\s*ex(?:penses?)?|\bopex\b|\bcam\b|nnn\s*(?:expenses|charges)|est\.?\s*expenses/i,
-    availableSF: /(?:available|avail\.?)\s*(?:sf|space|rsf|area)?|(?:sf|space)\s*available|\bsize\b|\brsf\b|space\s*size/i,
+    availableSF: /space\s*size|(?:available|avail\.?)\s*(?:sf|space|rsf|area)|(?:sf|space)\s*available|\bsize\b|\brsf\b|\bspace\b/i,
+    rateBasis: /service\s*type|rent\s*basis|expense\s*type/i,
+    notes: /\bnotes\b|space\s*remarks|\bremarks\b/i,
     buildingSF: /building\s*(?:size|sf|rsf)|\brba\b|total\s*(?:building\s*)?(?:sf|size)/i,
     tiAllowance: /\bti\b|tenant\s*improvement|t\.i\./i,
     freeRentMonths: /free\s*rent|abatement/i,
@@ -2492,30 +2498,158 @@
     for (let i = 0; i < lines.length; i++) {
       const m = lines[i].match(re);
       if (!m) continue;
-      const rest = lines[i].slice(m.index + m[0].length).replace(/^\s*[:\-–]?\s*/, '');
+      const rest = lines[i].slice(m.index + m[0].length).replace(/^\s*\([^)]*\)/, '').replace(/^\s*[:\-–]?\s*/, '');
       const cell = rest.split(/\s{2,}/)[0].trim();
       if (cell) return cell;
       if (lines[i + 1] && lines[i + 1].trim()) return lines[i + 1].trim().split(/\s{2,}/)[0];
     }
     return '';
   }
+  function surveyLabelBlock(lines, re) {
+    for (let i = 0; i < lines.length; i++) {
+      const m = lines[i].match(re);
+      if (!m) continue;
+      const after = lines[i].slice(m.index + m[0].length);
+      const lead = after.match(/^\s*(?:\([^)]*\))?\s*[:\-–]?\s*/)[0].length;
+      const col = m.index + m[0].length + lead;
+      const first = lines[i].slice(col).split(/\s{2,}/)[0].trim();
+      if (!first) return '';
+      const out = [first];
+      for (let j = i + 1; j < lines.length; j++) {
+        const left = lines[j].slice(0, Math.max(0, col - 2)).trim();
+        if (left) break; // the next label
+        const cell = lines[j].slice(Math.max(0, col - 3)).trim().split(/\s{2,}/)[0];
+        if (!cell || /^\d{1,3}$/.test(cell)) break;
+        out.push(cell);
+      }
+      return out.join('\n');
+    }
+    return '';
+  }
+
+  // A "matrix" page: labels down the left (Address, Space, Asking Rate, Year Built, Landlord…) and one
+  // building per column, the building's name on the first line under Address.
+  const MATRIX_ROWS = [
+    ['address', /^(address|location|property)/],
+    ['availableSF', /^(spacesize|space|available|avail|size|suites?|sf)/],
+    ['rateBasis', /^(servicetype|rentbasis|expensetype|basis)/],
+    ['monthly', /^monthly/],
+    ['askingRate', /(rate|rent)/],
+    ['opex', /^(opex|operating|expenses|cam)/],
+    ['tiAllowance', /^(ti|tenantimprovement)/],
+    ['freeRentMonths', /^(freerent|abatement)/],
+    ['parkingRatio', /^parking/],
+    ['clearHeight', /^clear/],
+    ['dockDoors', /^dock/],
+    ['yearBuilt', /^(yearbuilt|built)/],
+    ['landlord', /^(landlord|owner)/],
+    ['tenants', /^(keytenants|tenants)/],
+    ['amenities', /^amenit/],
+    ['notes', /^(notes|remarks|spaceremarks|comments)/],
+    ['buildingClass', /^class$/],
+    ['brochure', /^(brochure|link|availability|leasetype)/],
+  ];
+  function matrixLabel(text) {
+    const k = String(text || '').toLowerCase().replace(/\([^)]*\)/g, '').replace(/[^a-z]/g, '');
+    const hit = MATRIX_ROWS.find(([, re]) => re.test(k));
+    return hit ? hit[0] : '';
+  }
+  function surveyFromMatrix(lines) {
+    // Leave out the page footer ("Acme Atlanta Survey   3") so it isn't read as part of the last row.
+    lines = lines.slice();
+    while (lines.length && (/^\s*\d{0,3}\s*$/.test(lines[lines.length - 1]) || /survey.*\s\d{1,3}\s*$/i.test(lines[lines.length - 1]))) lines.pop();
+    const rows = [];
+    let current = null;
+    lines.forEach((line) => {
+      const toks = surveyTokens(line).filter((t) => !/^(st|nd|rd|th)$/i.test(t.text));
+      if (!toks.length) return;
+      const lab = toks[0].start <= 6 ? matrixLabel(toks[0].text) : '';
+      if (lab) {
+        current = { field: lab, lines: [toks.slice(1)] };
+        rows.push(current);
+      } else if (current && toks[0].start > 12) current.lines.push(toks);
+    });
+    const addr = rows.find((r) => r.field === 'address');
+    const valued = rows.filter((r) => r.field !== 'address' && r.lines.some((l) => l.length));
+    if (!addr || valued.length < 2) return [];
+    const nameLine = addr.lines.find((l) => l.length);
+    if (!nameLine) return [];
+    const cols = nameLine.map((t) => ({ start: t.start, name: t.text, cells: {} }));
+    const colOf = (t) => cols.reduce((best, c) => (Math.abs(c.start - t.start) < Math.abs(best.start - t.start) ? c : best), cols[0]);
+    rows.forEach((r) => {
+      r.lines.forEach((l, li) => {
+        if (r === addr && l === nameLine) return;
+        l.forEach((t) => {
+          const c = colOf(t);
+          (c.cells[r.field] = c.cells[r.field] || []).push({ text: t.text, line: li });
+        });
+      });
+    });
+    // Cells on the same line join with a space; separate lines join with a line break.
+    const val = (c, f) =>
+      (c.cells[f] || []).reduce((out, x, i, all) => out + (i ? (x.line === all[i - 1].line ? ' ' : '\n') : '') + x.text, '');
+    return cols.map((c) => {
+      const address = val(c, 'address').replace(/\n/g, ' ');
+      const a = address.match(SURVEY_ADDRESS);
+      const out = { building: c.name, address: a ? a[0].trim() : address.split(/\s+(?=[A-Z][a-z]+,?\s*[A-Z]{2}\b)/)[0] };
+      const city = a && address.slice(a.index + a[0].length).match(/^[\s,]*([A-Za-z .]+?)\s*,?\s*[A-Z]{2}\b/);
+      if (city) out.city = city[1].trim();
+      const space = val(c, 'availableSF');
+      const sf = surveySF(space);
+      if (sf) out.availableSF = sf.sf;
+      const rate = surveyRate(val(c, 'askingRate'));
+      if (rate) Object.assign(out, rate);
+      if (val(c, 'rateBasis')) Object.assign(out, surveyBasis(val(c, 'rateBasis')));
+      out.opex = surveyMoney(val(c, 'opex'));
+      out.tiAllowance = surveyMoney(val(c, 'tiAllowance'));
+      const park = val(c, 'parkingRatio').match(/(\d+(?:\.\d+)?)/);
+      if (park) out.parkingRatio = Number(park[1]);
+      const clear = val(c, 'clearHeight').match(/\d{2}/);
+      if (clear) out.clearHeight = Number(clear[0]);
+      const docks = val(c, 'dockDoors').match(/\d+/);
+      if (docks) out.dockDoors = Number(docks[0]);
+      const built = val(c, 'yearBuilt').match(/(19|20)\d{2}/g);
+      if (built) {
+        out.yearBuilt = built[0];
+        if (built[1]) out.renovated = built[1];
+      }
+      if (val(c, 'landlord')) out.landlord = val(c, 'landlord').replace(/\n/g, ' ').replace(/,\s*$/, '');
+      out.notes = [
+        space.includes('\n') || /suite|ste\.?|floor/i.test(space) ? 'Space: ' + space.replace(/\n(?=\d)/g, ' ').replace(/\n/g, '; ') : '',
+        val(c, 'monthly') ? 'Monthly cost: ' + val(c, 'monthly').replace(/\n/g, '; ') : '',
+        val(c, 'notes') && !/^[—-]$/.test(val(c, 'notes')) ? val(c, 'notes').replace(/\n/g, ' ') : '',
+        val(c, 'tenants') ? 'Key tenants: ' + val(c, 'tenants').replace(/\n/g, ' ') : '',
+        val(c, 'amenities') ? 'Amenities: ' + val(c, 'amenities').replace(/\n/g, ' ') : '',
+        out.renovated ? 'Renovated ' + out.renovated : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+      if (/class\s*a/i.test(val(c, 'buildingClass'))) out.buildingClass = 'A';
+      return surveyFinish(out);
+    });
+  }
+
   function surveyFromPage(lines) {
     const text = lines.join('\n');
     const addrLine = lines.findIndex((l) => SURVEY_ADDRESS.test(l));
     const rateText = surveyLabelValue(lines, SURVEY_LABELS.askingRate);
-    const sfText = surveyLabelValue(lines, SURVEY_LABELS.availableSF);
-    if (addrLine < 0 && !rateText) return null;
+    const sfText = surveyLabelValue(lines, /space\s*size/i) || surveyLabelBlock(lines, SURVEY_LABELS.availableSF);
+    if (!rateText && !sfText) return null; // maps, floor plans and cover pages
     const out = {};
     if (addrLine >= 0) {
       const line = lines[addrLine];
       const a = line.match(SURVEY_ADDRESS);
       out.address = a[0].trim();
       const before = line.slice(0, a.index).replace(/[-–,|:]\s*$/, '').replace(/^\s*\d{1,2}[.)]?\s+/, '').trim();
-      const city = (line.slice(a.index + a[0].length) + ' ' + (lines[addrLine + 1] || '')).match(/,?\s*([A-Z][A-Za-z .]+),\s*[A-Z]{2}\b/);
+      const city = (line.slice(a.index + a[0].length) + ' ' + (lines[addrLine + 1] || '')).match(/^[\s,]*([A-Za-z .]+?)\s*,?\s*[A-Z]{2}\b/);
       if (city) out.city = city[1].trim();
       const named = surveyLabelValue(lines, SURVEY_LABELS.building);
       const above = (lines.slice(Math.max(0, addrLine - 2), addrLine).reverse().find((l) => l.trim() && !/\$|\d{3,}|survey|page\s*\d|prepared/i.test(l)) || '').trim().split(/\s{2,}/)[0];
-      out.building = named || before.split(/\s{2,}/).pop() || above || '';
+      const title = String(lines[0] || '').trim();
+      const titled = title && title.length <= 60 && !SURVEY_ADDRESS.test(title) && !/\$|survey|page\s*\d|prepared|\bof\s+\d|^\d+$/i.test(title) && lines.slice(1, addrLine + 1).some((l) => l.replace(/\s+/g, '').toLowerCase().includes(title.replace(/\s+/g, '').toLowerCase().split(/[–-]/)[0]))
+        ? title
+        : '';
+      out.building = named || titled || before.split(/\s{2,}/).pop() || above || '';
       if (out.building && SURVEY_ADDRESS.test(out.building)) out.building = '';
     }
     const rate = surveyRate(rateText);
@@ -2526,6 +2660,12 @@
       out.availableSF = sf.sf;
       if (sf.range) out.notes = 'Available ' + sf.range + ' SF';
     }
+    const basisText = surveyLabelValue(lines, SURVEY_LABELS.rateBasis);
+    if (basisText) Object.assign(out, surveyBasis(basisText));
+    const spaceNote = surveyLabelBlock(lines, /\bspace\b(?!\s*size)/i);
+    const noteText = surveyLabelBlock(lines, SURVEY_LABELS.notes);
+    const extra = [/suite|ste\.?|floor/i.test(spaceNote) ? 'Space: ' + spaceNote.replace(/\n/g, '; ') : '', noteText && !/^[—-]$/.test(noteText) ? noteText.replace(/\n/g, ' ') : ''].filter(Boolean);
+    if (extra.length) out.notes = [out.notes].concat(extra).filter(Boolean).join('\n');
     const bsf = surveySF(surveyLabelValue(lines, SURVEY_LABELS.buildingSF));
     if (bsf) out.buildingSF = bsf.sf;
     out.opex = surveyMoney(surveyLabelValue(lines, SURVEY_LABELS.opex));
@@ -2554,6 +2694,11 @@
     (pages || []).forEach((lines) => {
       lines = (lines || []).map((l) => String(l || ''));
       let tabled = false;
+      const matrix = surveyFromMatrix(lines).filter((r) => r.building || r.address);
+      if (matrix.length) {
+        out.push(...matrix);
+        return;
+      }
       for (let i = 0; i < lines.length; i++) {
         const h = surveyHeader(lines, i);
         if (!h) continue;
@@ -2569,13 +2714,34 @@
       }
     });
     // The same building listed in a summary table and again on its own page: keep one, filling gaps.
+    // Names and addresses are compared with spaces squashed ("OverlookII" = "Overlook II") and addresses by
+    // street number and the start of the street name ("2839 PacesFerry Rd" = "2839 Paces Ferry Rd").
+    const squash = (t) => placeKey(t).replace(/\s+/g, '');
+    const street = (t) => {
+      const m = squash(t).match(/^(\d+)([a-z]{3,6})/);
+      return m ? m[1] + m[2].slice(0, 5) : '';
+    };
     const merged = [];
     out.forEach((r) => {
-      const k = placeKey(r.address || r.building);
-      const hit = merged.find((m) => (m.address && r.address && placeKey(m.address) === placeKey(r.address)) || placeKey(m.building) === placeKey(r.building) || placeKey(m.address || m.building) === k);
+      const hit = merged.find(
+        (m) =>
+          (m.address && r.address && street(m.address) && street(m.address) === street(r.address)) ||
+          (m.building && r.building && squash(m.building) === squash(r.building))
+      );
       if (!hit) return merged.push(r);
       Object.keys(r).forEach((f) => {
-        if (hit[f] === undefined || hit[f] === '' || (f === 'building' && hit.building === hit.address)) hit[f] = r[f];
+        if (f === 'notes' && hit.notes && r.notes && !hit.notes.includes(r.notes)) {
+          // Keep the page's own notes, without repeating what the matrix already said.
+          const flat = (t) => String(t).toLowerCase().replace(/[^a-z0-9]/g, '');
+          const fresh = r.notes.split('\n').filter((n) => !/^Available [\d,]+–/.test(n) && !flat(hit.notes).includes(flat(n.replace(/^Space: /, '').split(';')[0])));
+          if (fresh.length) hit.notes += '\n' + fresh.join('\n');
+        } else if (hit[f] === undefined || hit[f] === '' || (f === 'building' && hit.building === hit.address)) hit[f] = r[f];
+        // A cleaner name with spaces ("Overlook II" over "OverlookII").
+        else if (f === 'building' && squash(hit.building) === squash(r.building) && r.building.split(' ').length > hit.building.split(' ').length) hit.building = r.building;
+        else if (f === 'quoteBasis' && hit.basisStated === false && r.basisStated !== false) {
+          Object.assign(hit, { quoteBasis: r.quoteBasis, rateBasis: r.rateBasis });
+          delete hit.basisStated;
+        }
       });
     });
     return merged;

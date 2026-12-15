@@ -4138,7 +4138,7 @@
           .map(
             (r, i) => `<tr data-row="${i}"><td><input type="checkbox" name="use" checked aria-label="Save this building" /></td>
             <td><input name="building" value="${esc(L.surveyName(r))}" placeholder="Name" /></td>
-            <td><input name="address" value="${esc(r.address || '')}" placeholder="Address" />${r.notes ? `<div class="sub">${esc(r.notes)}</div>` : ''}</td>
+            <td><input name="address" value="${esc(r.address || '')}" placeholder="Address" />${r.notes ? `<div class="sub" title="${esc(r.notes)}">${esc(r.notes.split('\n')[0])}${r.notes.includes('\n') ? ' <span class="muted">+ more notes</span>' : ''}</div>` : ''}</td>
             <td><select name="assetClass">${options(['Office', 'Industrial'], r.assetClass)}</select></td>
             <td>${num(r.availableSF, '1')} name="availableSF" /></td>
             <td>${num(r.askingRate, '0.01')} name="askingRate" /></td>
@@ -4205,6 +4205,8 @@
         Object.keys(rec).forEach((k) => (rec[k] === null || rec[k] === '') && delete rec[k]);
         const extra = [src.notes, src.yearBuilt ? 'Built ' + src.yearBuilt : '', src.buildingSF ? L.fmtNumber(src.buildingSF) + ' SF building' : ''].filter(Boolean).join(' · ');
         if (hit) {
+          // Fill in notes on a building saved earlier without them (e.g. from a first, partial read).
+          if (!hit.notes || /^From survey [^\n]*$/.test(hit.notes)) rec.notes = [extra, 'From survey ' + surveyFile].filter(Boolean).join('\n');
           S.upsert('properties', Object.assign({ id: hit.id }, rec), { silent: true });
           updated++;
         } else {

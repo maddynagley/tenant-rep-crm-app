@@ -2199,3 +2199,38 @@ test('parseSurveyPdf reads a survey summary table and one-building pages', () =>
   const d = rows[3];
   assert.deepEqual([d.building, d.address, d.city, d.assetClass, d.availableSF, d.askingRate, d.opex, d.clearHeight, d.dockDoors], ['Dune Business Center', '5238 Dune Pkwy', 'Tucker', 'Industrial', 13100, 12.75, 3.5, 24, 4]);
 });
+
+test('parseSurveyPdf reads a matrix survey (buildings across, labels down) and merges the building pages', () => {
+  const matrix = [
+    'Matrix                                                                       Acme',
+    '  Address',
+    '                       Lakeview Center              Uptown Tower',
+    '                       2325 Lakeview Pkwy Atlanta,  1 Main St NE Atlanta, GA',
+    '                       GA 30328                     30339',
+    '  Space                Suite 745 – 3,403 SF         Suite 210  – 3,153 SF',
+    '                                                    Suite 270  – 3,285 SF',
+    '  AskingRate($/SF/YR)  $ 26.50                      $ 23.50',
+    '  Monthly Costs        $7,514.96                    Suite 210-$6,174.63',
+    '  YearBuilt  / Reno    1984 / 1997                  1976',
+    '  Landlord             Cedar Partners               Dune Management',
+    '                  Acme   Atlanta   Survey                                     3',
+  ];
+  const page = [
+    'Uptown Tower',
+    '   Uptown Tower                                                  Acme',
+    '   1 Main St NE Atlanta, GA 30339',
+    '                                    Space               Suite 210 – 3,153 SF',
+    '                                    AskingRate($/SF/YR) $ 23.50',
+    '                                    ServiceType         Gross',
+    '                                    Notes               Suite 270 is move-in ready',
+  ];
+  const rows = L.parseSurveyPdf([matrix, page]);
+  assert.equal(rows.length, 2);
+  const [a, b] = rows;
+  assert.deepEqual([a.building, a.address, a.city, a.availableSF, a.askingRate, a.yearBuilt, a.landlord], ['Lakeview Center', '2325 Lakeview Pkwy', 'Atlanta', 3403, 26.5, '1984', 'Cedar Partners']);
+  assert.match(a.notes, /Monthly cost: \$7,514.96/);
+  assert.equal(a.basisStated, false);
+  assert.deepEqual([b.building, b.availableSF, b.askingRate, b.quoteBasis, b.basisStated], ['Uptown Tower', 3285, 23.5, 'Full service', undefined]);
+  assert.match(b.notes, /Suite 270 is move-in ready/);
+  assert.doesNotMatch(b.notes, /Survey/);
+});
