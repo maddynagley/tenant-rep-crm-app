@@ -553,3 +553,5 @@ dialog:has(.survey-dialog) { width: min(1300px, calc(100vw - 24px)); }
 .survey-table select[name=quoteBasis] { min-width: 8.5em; }
 .survey-table input[type=number] { width: 5em; }
 .survey-dialog .dialog-body { padding: 8px 18px; max-height: 70vh; overflow: auto; }
+.space-list { margin: 4px 0 2px; padding-left: 16px; font-size: 12px; color: var(--text); }
+.space-list li { margin: 1px 0; }

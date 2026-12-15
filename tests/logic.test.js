@@ -2228,9 +2228,20 @@ test('parseSurveyPdf reads a matrix survey (buildings across, labels down) and m
   assert.equal(rows.length, 2);
   const [a, b] = rows;
   assert.deepEqual([a.building, a.address, a.city, a.availableSF, a.askingRate, a.yearBuilt, a.landlord], ['Lakeview Center', '2325 Lakeview Pkwy', 'Atlanta', 3403, 26.5, '1984', 'Cedar Partners']);
-  assert.match(a.notes, /Monthly cost: \$7,514.96/);
+  assert.deepEqual(a.spaces, [{ suite: '745', sf: 3403, monthly: 7514.96 }]);
   assert.equal(a.basisStated, false);
   assert.deepEqual([b.building, b.availableSF, b.askingRate, b.quoteBasis, b.basisStated], ['Uptown Tower', 3285, 23.5, 'Full service', undefined]);
+  assert.deepEqual(b.spaces.map((sp) => [sp.suite, sp.sf, sp.monthly]), [['210', 3153, 6174.63], ['270', 3285, undefined]]);
   assert.match(b.notes, /Suite 270 is move-in ready/);
   assert.doesNotMatch(b.notes, /Survey/);
+});
+
+test('a second survey for a deal: same building matched, its spaces merged by suite', () => {
+  assert.ok(L.sameSurveyBuilding({ building: 'OverlookII', address: '2839 PacesFerry Rd SE' }, { building: 'Overlook II', address: '2839 Paces Ferry Rd' }));
+  assert.ok(L.sameSurveyBuilding({ building: 'Uptown Tower' }, { building: 'Uptown  Tower' }));
+  assert.ok(!L.sameSurveyBuilding({ building: 'Lakeview', address: '2325 Lakeview Pkwy' }, { building: 'Lakeview', address: '2400 Lakeview Pkwy' }));
+  const first = [{ suite: '210', sf: 3153, rate: 23.5 }, { suite: '270', sf: 3285, rate: 23.5 }];
+  const second = [{ suite: '270', sf: 3285, rate: 24 }, { suite: '400', sf: 4000, rate: 24 }];
+  assert.deepEqual(L.mergeSurveySpaces(first, second).map((sp) => [sp.suite, sp.rate]), [['210', 23.5], ['270', 24], ['400', 24]]);
+  assert.equal(L.spaceLabel({ floor: 'Partial 5th', suite: '530', sf: 3453, monthly: 9351.88 }), 'Partial 5th – Suite 530 · 3,453 SF · $9,351.88/mo');
 });

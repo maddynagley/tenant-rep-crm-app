@@ -2397,6 +2397,58 @@
     return { cols, used };
   }
 
+  // The spaces offered in a building: "Suite 210 – 3,153 SF", "Partial 10th – Suite 1050  3,208 SF", with the
+  // monthly cost per suite when the survey gives it ("Suite 210-$6,174.63"). [{ suite, floor, sf, monthly }]
+  function surveySpaces(spaceText, monthlyText) {
+    const text = String(spaceText || '').replace(/\s+/g, ' ');
+    const monthly = String(monthlyText || '').replace(/\s+/g, ' ');
+    const out = [];
+    const re = /(?:((?:partial|full|entire)\s+\d+\s*(?:st|nd|rd|th)?(?:\s*floor)?|\d+\s*(?:st|nd|rd|th)\s*floor)\s*[-–]?\s*)?(?:suite|ste\.?)\s*#?\s*([A-Z]?\d+[A-Z]?(?:-\d+)?)\s*[-–:]?\s*(?:([\d,]{3,7})\s*r?sf\b)?/gi;
+    let m;
+    while ((m = re.exec(text))) {
+      const sf = m[3] ? Number(m[3].replace(/,/g, '')) : null;
+      const space = { suite: m[2] };
+      if (m[1]) space.floor = m[1].replace(/\s+/g, ' ').trim();
+      if (sf) space.sf = sf;
+      const cost = monthly.match(new RegExp('(?:suite|ste\\.?)\\s*#?\\s*' + m[2] + '\\s*[-–:]?\\s*\\$\\s*([\\d,]+(?:\\.\\d{2})?)', 'i'));
+      if (cost) space.monthly = Number(cost[1].replace(/,/g, ''));
+      out.push(space);
+    }
+    if (!out.length) {
+      const sf = surveySF(text);
+      if (sf) out.push({ suite: '', sf: sf.sf });
+    }
+    // One space and one monthly figure: they go together.
+    const costs = monthly.match(/\$\s*[\d,]+(?:\.\d{2})?/g) || [];
+    if (out.length === 1 && !out[0].monthly && costs.length === 1) out[0].monthly = Number(costs[0].replace(/[$,\s]/g, ''));
+    return out;
+  }
+  const spaceKey = (sp) => (sp.suite ? 'ste ' + String(sp.suite).toLowerCase().replace(/^0+/, '') : 'sf ' + (sp.sf || ''));
+  // Spaces from a newer survey added to a building's list: the same suite is updated, a new suite is added.
+  function mergeSurveySpaces(existing, incoming) {
+    const out = (existing || []).map((sp) => Object.assign({}, sp));
+    (incoming || []).forEach((sp) => {
+      const hit = out.find((o) => spaceKey(o) === spaceKey(sp) || (!o.suite && sp.suite && o.sf && o.sf === sp.sf));
+      if (!hit) return out.push(Object.assign({}, sp));
+      Object.keys(sp).forEach((k) => sp[k] !== undefined && sp[k] !== null && sp[k] !== '' && (hit[k] = sp[k]));
+    });
+    return out;
+  }
+  // Two survey entries for the same building: names compared with spaces squashed ("OverlookII" = "Overlook II"),
+  // addresses by street number and the start of the street name ("2839 PacesFerry Rd" = "2839 Paces Ferry Rd").
+  const squashName = (t) => placeKey(t).replace(/\s+/g, '');
+  const streetKey = (t) => {
+    const m = squashName(t).match(/^(\d+)([a-z]{3,6})/);
+    return m ? m[1] + m[2].slice(0, 5) : '';
+  };
+  function sameSurveyBuilding(a, b) {
+    if (!a || !b) return false;
+    const addrA = streetKey(a.address) || streetKey(a.building);
+    const addrB = streetKey(b.address) || streetKey(b.building);
+    if (addrA && addrB) return addrA === addrB;
+    return Boolean(a.building && b.building && squashName(a.building) === squashName(b.building));
+  }
+
   function surveyFinish(rec) {
     const out = {};
     Object.keys(rec).forEach((k) => rec[k] !== undefined && rec[k] !== null && rec[k] !== '' && (out[k] = rec[k]));
@@ -2471,7 +2523,9 @@
       if (r.yearBuilt) out.yearBuilt = (String(r.yearBuilt).match(/(19|20)\d{2}/) || [])[0];
       if (r.landlord) out.landlord = r.landlord;
       if (r.submarket) out.submarket = r.submarket;
-      if (r.suite) out.notes = [out.notes, 'Suite/floor ' + r.suite].filter(Boolean).join(' · ');
+      out.spaces = surveySpaces((r.suite ? 'Suite ' + String(r.suite).replace(/^(suite|ste\.?)\s*/i, '') + ' ' : '') + (out.availableSF ? out.availableSF + ' SF' : ''), '');
+      if (out.spaces.length === 1 && out.askingRate) out.spaces[0].rate = out.askingRate;
+      if (r.suite && !out.spaces.some((sp) => sp.suite)) out.notes = [out.notes, 'Suite/floor ' + r.suite].filter(Boolean).join(' · ');
       return surveyFinish(out);
     });
   }
@@ -2597,6 +2651,8 @@
       const space = val(c, 'availableSF');
       const sf = surveySF(space);
       if (sf) out.availableSF = sf.sf;
+      out.spaces = surveySpaces(space, val(c, 'monthly'));
+      const spacesRead = out.spaces.length && out.spaces.every((sp) => sp.sf);
       const rate = surveyRate(val(c, 'askingRate'));
       if (rate) Object.assign(out, rate);
       if (val(c, 'rateBasis')) Object.assign(out, surveyBasis(val(c, 'rateBasis')));
@@ -2615,8 +2671,8 @@
       }
       if (val(c, 'landlord')) out.landlord = val(c, 'landlord').replace(/\n/g, ' ').replace(/,\s*$/, '');
       out.notes = [
-        space.includes('\n') || /suite|ste\.?|floor/i.test(space) ? 'Space: ' + space.replace(/\n(?=\d)/g, ' ').replace(/\n/g, '; ') : '',
-        val(c, 'monthly') ? 'Monthly cost: ' + val(c, 'monthly').replace(/\n/g, '; ') : '',
+        !spacesRead && (space.includes('\n') || /suite|ste\.?|floor/i.test(space)) ? 'Space: ' + space.replace(/\n(?=\d)/g, ' ').replace(/\n/g, '; ') : '',
+        val(c, 'monthly') && !(spacesRead && out.spaces.every((sp) => sp.monthly)) ? 'Monthly cost: ' + val(c, 'monthly').replace(/\n/g, '; ') : '',
         val(c, 'notes') && !/^[—-]$/.test(val(c, 'notes')) ? val(c, 'notes').replace(/\n/g, ' ') : '',
         val(c, 'tenants') ? 'Key tenants: ' + val(c, 'tenants').replace(/\n/g, ' ') : '',
         val(c, 'amenities') ? 'Amenities: ' + val(c, 'amenities').replace(/\n/g, ' ') : '',
@@ -2664,7 +2720,12 @@
     if (basisText) Object.assign(out, surveyBasis(basisText));
     const spaceNote = surveyLabelBlock(lines, /\bspace\b(?!\s*size)/i);
     const noteText = surveyLabelBlock(lines, SURVEY_LABELS.notes);
-    const extra = [/suite|ste\.?|floor/i.test(spaceNote) ? 'Space: ' + spaceNote.replace(/\n/g, '; ') : '', noteText && !/^[—-]$/.test(noteText) ? noteText.replace(/\n/g, ' ') : ''].filter(Boolean);
+    out.spaces = surveySpaces(spaceNote || sfText, surveyLabelBlock(lines, /monthly\s*costs?/i));
+    // "Space: Partial 2nd – Suite 220" with the size on its own "Space Size" line.
+    if (out.spaces.length === 1 && !out.spaces[0].sf && out.availableSF) out.spaces[0].sf = out.availableSF;
+    if (out.notes && /^Available [\d,]+–/.test(out.notes) && out.spaces.length > 1) delete out.notes;
+    const spacesRead = out.spaces.length && out.spaces.every((sp) => sp.sf);
+    const extra = [!spacesRead && /suite|ste\.?|floor/i.test(spaceNote) ? 'Space: ' + spaceNote.replace(/\n/g, '; ') : '', noteText && !/^[—-]$/.test(noteText) ? noteText.replace(/\n/g, ' ') : ''].filter(Boolean);
     if (extra.length) out.notes = [out.notes].concat(extra).filter(Boolean).join('\n');
     const bsf = surveySF(surveyLabelValue(lines, SURVEY_LABELS.buildingSF));
     if (bsf) out.buildingSF = bsf.sf;
@@ -2716,21 +2777,17 @@
     // The same building listed in a summary table and again on its own page: keep one, filling gaps.
     // Names and addresses are compared with spaces squashed ("OverlookII" = "Overlook II") and addresses by
     // street number and the start of the street name ("2839 PacesFerry Rd" = "2839 Paces Ferry Rd").
-    const squash = (t) => placeKey(t).replace(/\s+/g, '');
-    const street = (t) => {
-      const m = squash(t).match(/^(\d+)([a-z]{3,6})/);
-      return m ? m[1] + m[2].slice(0, 5) : '';
-    };
+    const squash = squashName;
     const merged = [];
     out.forEach((r) => {
-      const hit = merged.find(
-        (m) =>
-          (m.address && r.address && street(m.address) && street(m.address) === street(r.address)) ||
-          (m.building && r.building && squash(m.building) === squash(r.building))
-      );
+      const hit = merged.find((m) => sameSurveyBuilding(m, r) || (m.building && r.building && squash(m.building) === squash(r.building)));
       if (!hit) return merged.push(r);
       Object.keys(r).forEach((f) => {
-        if (f === 'notes' && hit.notes && r.notes && !hit.notes.includes(r.notes)) {
+        if (f === 'spaces') {
+          hit.spaces = mergeSurveySpaces(hit.spaces, r.spaces);
+          const big = Math.max(0, ...hit.spaces.map((sp) => sp.sf || 0));
+          if (big) hit.availableSF = big;
+        } else if (f === 'notes' && hit.notes && r.notes && !hit.notes.includes(r.notes)) {
           // Keep the page's own notes, without repeating what the matrix already said.
           const flat = (t) => String(t).toLowerCase().replace(/[^a-z0-9]/g, '');
           const fresh = r.notes.split('\n').filter((n) => !/^Available [\d,]+–/.test(n) && !flat(hit.notes).includes(flat(n.replace(/^Space: /, '').split(';')[0])));
@@ -2745,6 +2802,18 @@
       });
     });
     return merged;
+  }
+
+  // How a building's spaces read on screen: "Suite 210 · 3,153 SF · $6,174.63/mo".
+  function spaceLabel(sp) {
+    return [
+      [sp.floor, sp.suite ? 'Suite ' + sp.suite : ''].filter(Boolean).join(' – ') || 'Space',
+      sp.sf ? fmtNumber(sp.sf) + ' SF' : '',
+      sp.rate ? '$' + Number(sp.rate).toFixed(2) + '/SF' : '',
+      sp.monthly ? '$' + Number(sp.monthly).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '/mo' : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
   }
 
   // A survey building's name when it has one (not just its street address).
@@ -5215,6 +5284,10 @@
     bulletFacts,
     layoutLines,
     parseSurveyPdf,
+    surveySpaces,
+    mergeSurveySpaces,
+    sameSurveyBuilding,
+    spaceLabel,
     surveyName,
     compareQuarters,
     submarketBrief,

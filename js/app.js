@@ -2744,7 +2744,7 @@
               const sf = L.parseNumber(d.estSF) || L.parseNumber(p.availableSF) || 0;
               const yr1 = sf * (L.parseNumber(p.askingRate) || 0) * (/\/mo/.test(p.rateBasis || '') ? 12 : 1);
               const cls = { Selected: 'green', Shortlisted: 'green', Rejected: 'red', 'Proposal Received': 'blue', Toured: 'amber' }[p.status] || 'gray';
-              return `<tr class="${p.status === 'Rejected' ? 'dim' : ''}"><td><strong>${esc(p.building)}</strong><div class="sub">${esc([p.address, p.submarket].filter(Boolean).join(' · '))}</div>${p.notes ? `<div class="sub pre">${esc(p.notes)}</div>` : ''}</td>
+              return `<tr class="${p.status === 'Rejected' ? 'dim' : ''}"><td><strong>${esc(p.building)}</strong><div class="sub">${esc([p.address, p.submarket].filter(Boolean).join(' · '))}</div>${(p.spaces || []).length > 1 || ((p.spaces || [])[0] || {}).suite ? `<ul class="space-list">${p.spaces.map((sp) => `<li>${esc(L.spaceLabel(sp))}${sp.survey ? `<span class="muted" title="${esc(sp.survey)}"> · ${esc(sp.date ? L.fmtDate(sp.date) : 'survey')}</span>` : ''}</li>`).join('')}</ul>` : ''}${(p.surveys || []).length > 1 ? `<div class="sub">In ${p.surveys.length} surveys</div>` : ''}${p.notes ? `<div class="sub pre">${esc(p.notes)}</div>` : ''}</td>
                 <td>${badge(p.status, cls)}</td>
                 <td class="right">${esc(L.fmtNumber(p.availableSF))}${p.officeSF ? `<div class="sub">${esc(L.fmtNumber(p.officeSF))} office</div>` : ''}</td>
                 <td class="right nowrap">${p.askingRate ? '$' + esc(L.parseNumber(p.askingRate) !== null ? L.parseNumber(p.askingRate).toFixed(2) : p.askingRate) + '<span class="sub"> ' + esc(rateUnit(p.rateBasis)) + '</span>' : ''}${p.opex ? `<div class="sub">+ $${esc(p.opex)} OpEx</div>` : ''}${p.rateFromEmail ? `<div class="sub" title="Updated from a broker's email">From email ${esc(L.fmtDate(p.rateQuotedAt))}</div>` : ''}</td>
@@ -4123,12 +4123,13 @@
       .filter((d) => L.OPEN_STAGES.includes(d.stage) || d.id === surveyDealId)
       .sort((a, b) => a.name.localeCompare(b.name));
     const num = (v, step) => `<input type="number" step="${step || 'any'}" value="${esc(v === undefined || v === null ? '' : v)}"`;
+    const onDeal = (r) => surveyDealId && S.all('properties').some((p) => p.dealId === surveyDealId && L.sameSurveyBuilding(p, r));
     const dlg = $('#modal');
     if (dlg.open) dlg.close();
     dlg.innerHTML = `<form method="dialog" id="survey-form" class="wide-dialog survey-dialog">
       <header><h2>Market survey: ${esc(filename)}</h2><button type="button" class="icon-btn" data-action="close-modal" aria-label="Close">✕</button></header>
       <div class="dialog-body">
-        <p class="hint">${rows.length} building${rows.length > 1 ? 's' : ''} read from the PDF. Check the figures and fix anything read wrong before saving. Rents flagged "Not stated" had no NNN or full-service wording, so the usual type for the asset was assumed.</p>
+        <p class="hint">${rows.length} building${rows.length > 1 ? 's' : ''} read from the PDF. Check the figures and fix anything read wrong before saving. A building already on the deal (from an earlier survey) isn't added twice: its spaces are added to it, and a suite it already has is updated. Rents flagged "Not stated" had no NNN or full-service wording, so the usual type for the asset was assumed.</p>
         <div class="survey-options">
           <label>Add to the deal's market survey<select name="dealId">${options(deals.map((d) => ({ value: d.id, label: d.name })), surveyDealId, 'No deal: save quotes only')}</select></label>
           <label>Date quoted<input type="date" name="date" value="${L.todayISO()}" /></label>
@@ -4138,7 +4139,7 @@
           .map(
             (r, i) => `<tr data-row="${i}"><td><input type="checkbox" name="use" checked aria-label="Save this building" /></td>
             <td><input name="building" value="${esc(L.surveyName(r))}" placeholder="Name" /></td>
-            <td><input name="address" value="${esc(r.address || '')}" placeholder="Address" />${r.notes ? `<div class="sub" title="${esc(r.notes)}">${esc(r.notes.split('\n')[0])}${r.notes.includes('\n') ? ' <span class="muted">+ more notes</span>' : ''}</div>` : ''}</td>
+            <td><input name="address" value="${esc(r.address || '')}" placeholder="Address" />${(r.spaces || []).filter((sp) => sp.suite || sp.sf).map((sp) => `<div class="sub">${esc(L.spaceLabel(sp))}</div>`).join('')}${onDeal(r) ? `<div class="sub">${badge('Already on this deal: spaces added or updated', 'blue')}</div>` : ''}${r.notes ? `<div class="sub muted" title="${esc(r.notes)}">+ notes</div>` : ''}</td>
             <td><select name="assetClass">${options(['Office', 'Industrial'], r.assetClass)}</select></td>
             <td>${num(r.availableSF, '1')} name="availableSF" /></td>
             <td>${num(r.askingRate, '0.01')} name="askingRate" /></td>
@@ -4184,14 +4185,21 @@
       const opex = numVal('opex');
       if (name && address) names[address] = name;
       if (dealId) {
-        const key = L.buildingKey(building);
-        const hit = existing.find((p) => L.buildingKey(p.building) === key || (address && L.buildingKey(p.address) === L.buildingKey(address)));
+        const hit = existing.find((p) => L.sameSurveyBuilding(p, { building, address }) || L.buildingKey(p.building) === L.buildingKey(building));
+        // This survey's spaces (the rent on each when the survey gives one rent for the building).
+        let spaces = (src.spaces || []).filter((sp) => sp.suite || sp.sf).map((sp) => Object.assign({ rate: rate || undefined, survey: surveyFile, date }, sp));
+        if (spaces.length === 1 && numVal('availableSF')) spaces[0].sf = numVal('availableSF');
+        if (!spaces.length && numVal('availableSF')) spaces = [{ suite: '', sf: numVal('availableSF'), rate: rate || undefined, survey: surveyFile, date }];
+        spaces = L.mergeSurveySpaces(hit ? hit.spaces : [], spaces);
+        const biggest = Math.max(0, ...spaces.map((sp) => L.parseNumber(sp.sf) || 0));
         const rec = {
           dealId,
           building,
           address,
           submarket: src.submarket || '',
-          availableSF: numVal('availableSF'),
+          availableSF: biggest || numVal('availableSF'),
+          spaces,
+          surveys: Array.from(new Set(((hit && hit.surveys) || []).concat(surveyFile))),
           askingRate: rate,
           rateBasis: basis === 'Full service' ? 'Full Service ($/SF/yr)' : src.rateBasis && /\/mo/.test(src.rateBasis) ? src.rateBasis : 'NNN ($/SF/yr)',
           opex,
@@ -4203,10 +4211,15 @@
           landlord: src.landlord || '',
         };
         Object.keys(rec).forEach((k) => (rec[k] === null || rec[k] === '') && delete rec[k]);
+        // A full-service rent has no OpEx on top: clear one left from an earlier NNN quote.
+        if (basis === 'Full service' && rate) rec.opex = '';
         const extra = [src.notes, src.yearBuilt ? 'Built ' + src.yearBuilt : '', src.buildingSF ? L.fmtNumber(src.buildingSF) + ' SF building' : ''].filter(Boolean).join(' · ');
         if (hit) {
-          // Fill in notes on a building saved earlier without them (e.g. from a first, partial read).
-          if (!hit.notes || /^From survey [^\n]*$/.test(hit.notes)) rec.notes = [extra, 'From survey ' + surveyFile].filter(Boolean).join('\n');
+          // Notes: add what this survey says that the building's notes don't already have.
+          const flat = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+          const have = flat(hit.notes);
+          const fresh = String(extra || '').split('\n').filter((n) => n && !have.includes(flat(n)));
+          if (fresh.length) rec.notes = [hit.notes].concat(fresh).filter(Boolean).join('\n');
           S.upsert('properties', Object.assign({ id: hit.id }, rec), { silent: true });
           updated++;
         } else {
