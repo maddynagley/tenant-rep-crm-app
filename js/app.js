@@ -2672,6 +2672,7 @@
         <div class="actions">
           <button class="btn" data-action="new" data-col="activities" data-company="${esc(d.companyId)}" data-deal="${esc(id)}" data-task="1">+ Task</button>
           <button class="btn" data-action="new" data-col="activities" data-company="${esc(d.companyId)}" data-deal="${esc(id)}">Log activity</button>
+          <button class="btn" data-action="pick-file" data-kind="survey" data-deal="${esc(id)}" title="Read the buildings from a market survey PDF into this deal's survey and Quoted rates">Import survey PDF</button>
           ${d.stage === 'Closed Won' ? `<button class="btn" data-action="deal-to-comp" data-id="${esc(id)}">Save as comp</button>` : ''}
           <button class="btn" data-action="edit" data-col="deals" data-id="${esc(id)}">Edit</button>
           <button class="btn danger" data-action="delete" data-col="deals" data-id="${esc(id)}">Delete</button>
