@@ -1824,6 +1824,8 @@
         <span class="quote-form-buttons"><button type="submit" class="btn primary">Save quote</button><button type="button" class="btn" data-action="clear-quote" hidden>Cancel edit</button></span>
         <datalist id="quote-buildings">${buildings.map((b) => `<option value="${esc(b)}"></option>`).join('')}</datalist>
       </form>`;
+    const surveyDrop = `<div class="drop-zone" data-drop="survey"><strong>Drag a market survey PDF here</strong> <span class="muted">or</span> <button class="btn small" data-action="pick-file" data-kind="survey">Choose a file</button>
+      <div class="sub">Each building's name, address, available SF, asking rent (NNN or FSG), OpEx, TI, free rent, parking, clear height and docks are read in your browser. You check them before anything is saved.</div></div>`;
     return `<section class="card"><h2>Quoted rates <button class="btn small more" data-action="find-past-quotes" title="Read the broker emails already in the CRM for quoted rates">Find quotes in past emails</button></h2>
       <p class="hint">What each building is quoting. Rates brokers quote in emails HubSpot logs are saved here automatically (when the email names the building and the rate). Add one here, or type a rate in the Draft email window and it's saved for that building. The next email to a tenant there starts with it. Quotes 6 months old or more are flagged to re-confirm; saving the rate again restarts the clock.</p>
       ${form}
@@ -1846,7 +1848,7 @@
               )
               .join('')}</tbody></table></div>`
           : emptyState(total ? (all.length ? 'No ' + qa.toLowerCase() + ' quotes yet.' : 'No saved quotes match that search.') : 'No quotes saved yet. Add one above, or type a quoted rate in the Draft email window.')
-      }</section>`;
+      }${surveyDrop}</section>`;
   }
 
   function viewComps() {
@@ -2730,7 +2732,9 @@
       ${dealContactsCard(d)}
 
       <section class="card">
-        <h2>Market survey & tours <button class="link more" data-action="new" data-col="properties" data-deal="${esc(id)}">+ Add property</button></h2>
+        <h2>Market survey & tours <span class="more"><button class="link" data-action="pick-file" data-kind="survey" data-deal="${esc(id)}" title="Read the buildings from a survey PDF (or drag the PDF onto this page)">Import survey PDF</button> · <button class="link" data-action="new" data-col="properties" data-deal="${esc(id)}">+ Add property</button></span></h2>
+        ${props.length ? '' : `<div class="drop-zone" data-drop="survey"><strong>Drag a market survey PDF here</strong> <span class="muted">or</span> <button class="btn small" data-action="pick-file" data-kind="survey" data-deal="${esc(id)}">Choose a file</button>
+      <div class="sub">Each building's name, address, available SF, asking rent (NNN or FSG), OpEx, TI, free rent, parking, clear height and docks are read in your browser. You check them before anything is saved.</div></div>`}
         ${
           props.length
             ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Building</th><th>Status</th><th class="right">Avail. SF</th><th class="right">Asking</th><th class="right">Est. yr-1 rent</th><th class="right">TI</th><th class="right">Free rent</th>${isInd ? '<th class="right">Clear</th><th class="right">Docks</th>' : ''}<th class="right">Parking</th><th>Tour</th><th></th></tr></thead><tbody>
@@ -3983,6 +3987,12 @@
       }
       showImportPreview(kind, file.name, L.parseCSV(text));
     };
+    if (kind === 'survey') {
+      if (!/\.pdf$/i.test(file.name)) return alert('Drop the market survey PDF here.');
+      toast('Reading ' + file.name + '…');
+      readPdfLines(file, { pages: true }).then((pages) => openSurveyImport(L.parseSurveyPdf(pages), file.name), (e) => alert(e.message));
+      return;
+    }
     if (kind === 'highlights') {
       if (!/\.pdf$/i.test(file.name)) return alert('Drop the Market Highlights PDF here.');
       toast('Reading ' + file.name + '…');
@@ -4080,10 +4090,14 @@
     return Promise.all([loadPDFJS(), file.arrayBuffer()]).then(async ([pdfjs, buf]) => {
       const doc = await pdfjs.getDocument({ data: new Uint8Array(buf) }).promise;
       const lines = [];
+      const pages = [];
       for (let n = 1; n <= doc.numPages; n++) {
         const content = await (await doc.getPage(n)).getTextContent();
-        lines.push(...L.layoutLines(content.items.map((it) => ({ str: it.str, x: it.transform[4], y: it.transform[5], w: it.width }))));
+        const page = L.layoutLines(content.items.map((it) => ({ str: it.str, x: it.transform[4], y: it.transform[5], w: it.width })));
+        pages.push(page);
+        lines.push(...page);
       }
+      if (opts && opts.pages) return pages;
       if (!(opts && opts.image)) return lines;
       const page = await doc.getPage(1);
       const viewport = page.getViewport({ scale: 2 });
@@ -4093,6 +4107,123 @@
       await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
       return { lines, image: canvas.toDataURL('image/jpeg', 0.88) };
     });
+  }
+
+  // ----- market survey PDFs -----
+  // The deal a dropped survey is for ('' from Quoted rates: then you pick one, or save quotes only).
+  let surveyDealId = '';
+  let surveyRows = [];
+  let surveyFile = '';
+  function openSurveyImport(rows, filename) {
+    surveyRows = rows;
+    surveyFile = filename;
+    if (!rows.length) return alert('No buildings were found in ' + filename + '. If it is a scanned image rather than text, it cannot be read; otherwise send it to Claude in the CRM Updates chat so the reader can learn its layout.');
+    const deals = S.all('deals')
+      .filter((d) => L.OPEN_STAGES.includes(d.stage) || d.id === surveyDealId)
+      .sort((a, b) => a.name.localeCompare(b.name));
+    const num = (v, step) => `<input type="number" step="${step || 'any'}" value="${esc(v === undefined || v === null ? '' : v)}"`;
+    const dlg = $('#modal');
+    if (dlg.open) dlg.close();
+    dlg.innerHTML = `<form method="dialog" id="survey-form" class="wide-dialog survey-dialog">
+      <header><h2>Market survey: ${esc(filename)}</h2><button type="button" class="icon-btn" data-action="close-modal" aria-label="Close">✕</button></header>
+      <div class="dialog-body">
+        <p class="hint">${rows.length} building${rows.length > 1 ? 's' : ''} read from the PDF. Check the figures and fix anything read wrong before saving. Rents flagged "Not stated" had no NNN or full-service wording, so the usual type for the asset was assumed.</p>
+        <div class="survey-options">
+          <label>Add to the deal's market survey<select name="dealId">${options(deals.map((d) => ({ value: d.id, label: d.name })), surveyDealId, 'No deal: save quotes only')}</select></label>
+          <label>Date quoted<input type="date" name="date" value="${L.todayISO()}" /></label>
+          <label class="check"><input type="checkbox" name="saveQuotes" checked /> Save each rent to Quoted rates</label>
+        </div>
+        <div class="table-wrap"><table class="tbl compact survey-table"><thead><tr><th></th><th>Building</th><th>Address</th><th>Asset</th><th class="right">Avail. SF</th><th class="right">Rent</th><th>Type</th><th class="right">OpEx</th><th class="right">TI</th><th class="right">Free mo</th><th class="right">Parking /1,000</th><th class="right">Clear</th><th class="right">Docks</th></tr></thead><tbody>${rows
+          .map(
+            (r, i) => `<tr data-row="${i}"><td><input type="checkbox" name="use" checked aria-label="Save this building" /></td>
+            <td><input name="building" value="${esc(L.surveyName(r))}" placeholder="Name" /></td>
+            <td><input name="address" value="${esc(r.address || '')}" placeholder="Address" />${r.notes ? `<div class="sub">${esc(r.notes)}</div>` : ''}</td>
+            <td><select name="assetClass">${options(['Office', 'Industrial'], r.assetClass)}</select></td>
+            <td>${num(r.availableSF, '1')} name="availableSF" /></td>
+            <td>${num(r.askingRate, '0.01')} name="askingRate" /></td>
+            <td><select name="quoteBasis">${options(L.QUOTE_BASIS_OPTIONS, r.quoteBasis || 'NNN')}</select>${r.basisStated === false ? '<div class="sub">' + badge('Not stated', 'amber') + '</div>' : ''}</td>
+            <td>${num(r.opex, '0.01')} name="opex" /></td>
+            <td>${num(r.tiAllowance, '0.01')} name="tiAllowance" /></td>
+            <td>${num(r.freeRentMonths, '0.5')} name="freeRentMonths" /></td>
+            <td>${num(r.parkingRatio, '0.1')} name="parkingRatio" /></td>
+            <td>${num(r.clearHeight, '1')} name="clearHeight" /></td>
+            <td>${num(r.dockDoors, '1')} name="dockDoors" /></td></tr>`
+          )
+          .join('')}</tbody></table></div>
+      </div>
+      <footer><span class="spacer"></span><button type="button" class="btn" data-action="close-modal">Cancel</button><button type="submit" class="btn primary">Save buildings</button></footer>
+    </form>`;
+    dlg.showModal();
+  }
+
+  function saveSurveyImport(form) {
+    const dealId = form.elements.dealId.value;
+    const date = form.elements.date.value || L.todayISO();
+    const saveQuotes = form.elements.saveQuotes.checked;
+    const st = S.settings();
+    let rates = Object.assign({}, st.buildingRates || {});
+    const names = Object.assign({}, st.buildingNames || {});
+    const existing = dealId ? S.all('properties').filter((p) => p.dealId === dealId) : [];
+    let added = 0;
+    let updated = 0;
+    let quotes = 0;
+    Array.from(form.querySelectorAll('tr[data-row]')).forEach((tr) => {
+      const field = (n) => tr.querySelector(`[name="${n}"]`);
+      if (!field('use').checked) return;
+      const src = surveyRows[Number(tr.dataset.row)] || {};
+      const val = (n) => String(field(n).value || '').trim();
+      const numVal = (n) => L.parseNumber(val(n));
+      const name = val('building');
+      const address = val('address');
+      const building = name || address;
+      if (!building) return;
+      const asset = val('assetClass');
+      const basis = val('quoteBasis');
+      const rate = numVal('askingRate');
+      const opex = numVal('opex');
+      if (name && address) names[address] = name;
+      if (dealId) {
+        const key = L.buildingKey(building);
+        const hit = existing.find((p) => L.buildingKey(p.building) === key || (address && L.buildingKey(p.address) === L.buildingKey(address)));
+        const rec = {
+          dealId,
+          building,
+          address,
+          submarket: src.submarket || '',
+          availableSF: numVal('availableSF'),
+          askingRate: rate,
+          rateBasis: basis === 'Full service' ? 'Full Service ($/SF/yr)' : src.rateBasis && /\/mo/.test(src.rateBasis) ? src.rateBasis : 'NNN ($/SF/yr)',
+          opex,
+          tiAllowance: numVal('tiAllowance'),
+          freeRentMonths: numVal('freeRentMonths'),
+          parkingRatio: numVal('parkingRatio'),
+          clearHeight: numVal('clearHeight'),
+          dockDoors: numVal('dockDoors'),
+          landlord: src.landlord || '',
+        };
+        Object.keys(rec).forEach((k) => (rec[k] === null || rec[k] === '') && delete rec[k]);
+        const extra = [src.notes, src.yearBuilt ? 'Built ' + src.yearBuilt : '', src.buildingSF ? L.fmtNumber(src.buildingSF) + ' SF building' : ''].filter(Boolean).join(' · ');
+        if (hit) {
+          S.upsert('properties', Object.assign({ id: hit.id }, rec), { silent: true });
+          updated++;
+        } else {
+          S.upsert('properties', Object.assign({ status: 'Identified', notes: [extra, 'From survey ' + surveyFile].filter(Boolean).join('\n') }, rec), { silent: true });
+          added++;
+        }
+      }
+      if (saveQuotes && rate) {
+        rates = L.rememberRate(rates, building, rate, date, basis, basis === 'NNN + OpEx' ? opex : null, name ? address : '', asset);
+        quotes++;
+      }
+    });
+    S.saveSettings({ buildingRates: rates, buildingNames: names });
+    $('#modal').close();
+    toast(
+      [dealId ? `${added} building${added === 1 ? '' : 's'} added to the survey` + (updated ? `, ${updated} updated` : '') : '', saveQuotes ? `${quotes} quote${quotes === 1 ? '' : 's'} saved` : '']
+        .filter(Boolean)
+        .join(', ') + '.'
+    );
+    render();
   }
 
   // Submarket clean-up: every name in use, with the Research submarket it suggests for office and for industrial
@@ -4927,7 +5058,8 @@
         case 'pick-file': {
           const input = $('#file-input');
           input.dataset.kind = d.kind;
-          input.accept = d.kind === 'backup' ? '.json,application/json' : d.kind === 'highlights' ? '.pdf,application/pdf' : '.csv,text/csv,.xlsx,.xls,.xlsm' + (d.kind === 'marketStats' ? ',.pdf,application/pdf' : '');
+          if (d.kind === 'survey') surveyDealId = d.deal || '';
+          input.accept = d.kind === 'backup' ? '.json,application/json' : d.kind === 'highlights' || d.kind === 'survey' ? '.pdf,application/pdf' : '.csv,text/csv,.xlsx,.xls,.xlsm' + (d.kind === 'marketStats' ? ',.pdf,application/pdf' : '');
           input.value = '';
           return input.click();
         }
@@ -5086,6 +5218,10 @@
   });
 
   document.addEventListener('submit', (e) => {
+    if (e.target.id === 'survey-form') {
+      e.preventDefault();
+      return saveSurveyImport(e.target);
+    }
     if (e.target.id === 'quote-form') {
       e.preventDefault();
       const fd = new FormData(e.target);
@@ -5260,6 +5396,7 @@
 
   // Drop a comp sheet anywhere on the Comps tab, or a Research report or stats sheet on the Research page.
   const dropTarget = () =>
+    location.hash.startsWith('#/deal/') || (location.hash.startsWith('#/comps') && state.comps.tab === 'quotes') ? 'survey' :
     location.hash.startsWith('#/comps') && state.comps.tab === 'comps' ? 'comps' : location.hash.startsWith('#/research') ? 'marketStats' : location.hash.startsWith('#/marketing') && state.marketing.tab === 'social' ? 'highlights' : '';
   document.addEventListener('dragover', (e) => {
     if (!dropTarget() || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
@@ -5273,6 +5410,7 @@
     const kind = dropTarget();
     if (!kind || !e.dataTransfer.files.length) return;
     e.preventDefault();
+    if (kind === 'survey') surveyDealId = parseRoute().name === 'deal' ? parseRoute().id : '';
     $$('.drop-zone').forEach((z) => z.classList.remove('over'));
     handleFile(kind, e.dataTransfer.files[0]);
   });

@@ -2172,3 +2172,30 @@ test('templateMenu groups templates by step with the suggested one first', () =>
   ]);
   assert.deepEqual(L.templateMenu(t, {}).map((x) => x.label), ['Intro', 'Lease expiration', 'Follow-up', 'Custom']);
 });
+
+test('parseSurveyPdf reads a survey summary table and one-building pages', () => {
+  const table = [
+    'Office Survey  Prepared for Acme',
+    '#   Property            Address                  Available    Asking Rent       OpEx     Parking',
+    '                                                 SF',
+    '1   Lakeview Center     2325 Lakeview Pkwy       12,500       $28.50 NNN        $11.25   4.0/1,000',
+    '2   Uptown Tower        1 Main St NE             5,000 - 8,000  $34.00 FS        -        3.0/1,000',
+    '3   Cedar Plaza         400 Cedar Rd             3,200        $25.00           $9.50    4/1,000',
+  ];
+  const page = [
+    'Property 2 of 3',
+    'Dune Business Center',
+    '5238 Dune Pkwy, Tucker, GA 30084',
+    'Available SF:  13,100          Rental Rate:  $12.75/SF/YR NNN',
+    "Op Ex:  $3.50                 Clear Height:  24'",
+    'Dock Doors:  4                 Year Built:  1986',
+  ];
+  const rows = L.parseSurveyPdf([table, page]);
+  assert.equal(rows.length, 4);
+  assert.deepEqual([rows[0].building, rows[0].address, rows[0].availableSF, rows[0].askingRate, rows[0].quoteBasis, rows[0].opex, rows[0].parkingRatio], ['Lakeview Center', '2325 Lakeview Pkwy', 12500, 28.5, 'NNN + OpEx', 11.25, 4]);
+  assert.deepEqual([rows[1].askingRate, rows[1].quoteBasis, rows[1].availableSF], [34, 'Full service', 8000]);
+  assert.equal(rows[2].quoteBasis, 'NNN + OpEx'); // OpEx listed, type unstated
+  assert.equal(rows[2].basisStated, false);
+  const d = rows[3];
+  assert.deepEqual([d.building, d.address, d.city, d.assetClass, d.availableSF, d.askingRate, d.opex, d.clearHeight, d.dockDoors], ['Dune Business Center', '5238 Dune Pkwy', 'Tucker', 'Industrial', 13100, 12.75, 3.5, 24, 4]);
+});

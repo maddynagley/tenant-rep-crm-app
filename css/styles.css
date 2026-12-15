@@ -539,3 +539,17 @@ main:has(.board) { max-width: none; }
 .board .col { padding: 6px; min-width: 0; }
 .board .deal-card { padding: 8px; min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 1100px) { .board { grid-auto-columns: minmax(200px, 1fr); overflow-x: auto; } }
+
+/* Market survey PDF import */
+dialog:has(.survey-dialog) { width: min(1300px, calc(100vw - 24px)); }
+.survey-options { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 12px; }
+.survey-options label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.survey-options label.check { flex-direction: row; align-items: center; }
+.survey-table input, .survey-table select { height: 30px; font-size: 13px; padding: 0 6px; }
+.survey-table input[type=number] { width: 6.5em; text-align: right; }
+.survey-table input[name=building], .survey-table input[name=address] { min-width: 10em; width: 100%; }
+.survey-table input[type=checkbox] { height: auto; }
+.survey-table select[name=assetClass] { min-width: 7.5em; }
+.survey-table select[name=quoteBasis] { min-width: 8.5em; }
+.survey-table input[type=number] { width: 5em; }
+.survey-dialog .dialog-body { padding: 8px 18px; max-height: 70vh; overflow: auto; }
