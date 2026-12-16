@@ -665,7 +665,7 @@ test('an email sent after drafting from a template is tagged with it', () => {
   assert.equal(plan.companies[0].pendingTemplate, '');
 });
 
-test('an initial email creates a follow-up task a week later, which closes itself on a reply', () => {
+test('an email with no reply creates a follow-up task (10 days, 14 after a follow-up), which closes itself on a reply', () => {
   const data = {
     companies: [{ id: 'a', name: 'Acme' }, { id: 'b', name: 'Beta' }, { id: 'c', name: 'Cove' }, { id: 'd', name: 'Dune' }],
     contacts: [{ id: 'p', companyId: 'a', firstName: 'Ann' }],
@@ -680,10 +680,13 @@ test('an initial email creates a follow-up task a week later, which closes itsel
   };
   const opts = { today: '2026-10-20', since: '2026-10-10' };
   const plan = L.planFollowUpTasks(data, opts);
-  assert.deepEqual(plan.add.map((t) => [t.id, t.followUpDate, t.subject]), [['wf-fu-a-2026-10-14', '2026-10-21', 'Send follow-up email to Ann at Acme']]);
-  assert.deepEqual(L.planFollowUpTasks(data, Object.assign({ created: ['wf-fu-a-2026-10-14'] }, opts)).add, []);
+  assert.deepEqual(plan.add.map((t) => [t.id, t.followUpDate, t.subject]), [
+    ['wf-fu-a-2026-10-14', '2026-10-24', 'Send follow-up email to Ann at Acme'],
+    ['wf-fu-b-2026-10-15', '2026-10-29', 'Send follow-up email to Beta'],
+  ]);
+  assert.deepEqual(L.planFollowUpTasks(data, Object.assign({ created: ['wf-fu-a-2026-10-14', 'wf-fu-b-2026-10-15'] }, opts)).add, []);
 
-  data.activities.push(plan.add[0], { id: 'r1', type: 'Email', inbound: true, date: '2026-10-18', companyId: 'a', subject: 'Reply: Tower Place' });
+  data.activities.push(...plan.add, { id: 'r1', type: 'Email', inbound: true, date: '2026-10-18', companyId: 'a', subject: 'Reply: Tower Place' });
   const next = L.planFollowUpTasks(data, opts);
   assert.deepEqual(next.add, []);
   assert.equal(next.complete.length, 1);
@@ -2244,4 +2247,46 @@ test('a second survey for a deal: same building matched, its spaces merged by su
   const second = [{ suite: '270', sf: 3285, rate: 24 }, { suite: '400', sf: 4000, rate: 24 }];
   assert.deepEqual(L.mergeSurveySpaces(first, second).map((sp) => [sp.suite, sp.rate]), [['210', 23.5], ['270', 24], ['400', 24]]);
   assert.equal(L.spaceLabel({ floor: 'Partial 5th', suite: '530', sf: 3453, monthly: 9351.88 }), 'Partial 5th – Suite 530 · 3,453 SF · $9,351.88/mo');
+});
+
+test('lead stages follow the outreach: first email, follow-up, reply', () => {
+  const data = {
+    companies: [
+      { id: 'a', name: 'Acme', status: 'Target' },
+      { id: 'b', name: 'Beta', status: 'Contacted' },
+      { id: 'c', name: 'Cove', status: 'Contacted', leadStage: 'Follow Up', listSync: { l1: {} }, listStatus: 'Initial Outreach' },
+      { id: 'd', name: 'Dune', status: 'Target', leadStage: 'Dead Lead' },
+      { id: 'e', name: 'Elm', status: 'Engaged', leadStage: 'Engaged' },
+      { id: 'f', name: 'Fig', status: 'Target' },
+    ],
+    deals: [],
+    activities: [
+      { id: '1', type: 'Email', date: '2026-12-10', companyId: 'a' },
+      { id: '2', type: 'Email', date: '2026-11-25', companyId: 'b' },
+      { id: '3', type: 'Email', date: '2026-12-09', companyId: 'b' },
+      { id: '4', type: 'Email', date: '2026-12-11', companyId: 'c', inbound: true },
+      { id: '5', type: 'Email', date: '2026-12-11', companyId: 'd' },
+      { id: '6', type: 'Email', date: '2026-12-11', companyId: 'e' },
+      { id: '7', type: 'Email', date: '2026-11-01', companyId: 'f' },
+    ],
+  };
+  const moves = L.planLeadStages(data, { today: '2026-12-16', since: '2026-12-01' });
+  assert.deepEqual(moves.map((m) => [m.id, m.to, m.patch]), [
+    ['a', 'Initial Outreach', { leadStage: 'Initial Outreach', status: 'Contacted' }],
+    ['b', 'Follow Up', { leadStage: 'Follow Up' }],
+    ['c', 'Engaged', { leadStage: 'Engaged', status: 'Engaged', listStatus: 'Engaged' }],
+  ]);
+});
+
+test("a partner's email you were copied on counts as outreach, not a reply", () => {
+  const data = { companies: [{ id: 'hs-co-1', name: 'Acme', hubspotId: '1' }], contacts: [], deals: [], activities: [], internalDomain: 'ourfirm.com' };
+  const payload = {
+    emails: [
+      { id: '9', properties: { hs_email_direction: 'INCOMING_EMAIL', hs_email_from_email: 'partner@ourfirm.com', hs_email_to_email: 'ann@acme.com', hs_email_subject: 'Intro', hs_timestamp: '2026-12-10T15:00:00Z' }, companies: ['1'] },
+    ],
+  };
+  const plan = L.planHubSpotSync(payload, data);
+  const e = plan.activities.find((a) => a.id === 'hs-em-9');
+  assert.ok(e && !e.inbound);
+  assert.equal(e.sentBy, 'partner@ourfirm.com');
 });

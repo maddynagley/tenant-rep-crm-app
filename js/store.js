@@ -22,7 +22,7 @@
     sheetSyncKey: '',
     sheetLastSync: '',
     outreachGoal: 10,
-    followUpDays: 7,
+    followUpDays: 10,
     workflowSince: '',
     workflowCreated: [],
     hubspotSkip: [],

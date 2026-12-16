@@ -620,11 +620,28 @@
   // Automatic follow-up tasks after an initial email (see L.planFollowUpTasks). Runs after every sync or logged touch.
   function runWorkflows() {
     const s = S.settings();
-    if (Number(s.followUpDays) === 0) return;
+    // Lead stages follow the outreach (see L.planLeadStages); on unless switched off in Settings.
+    if (s.autoLeadStages !== false) {
+      const stageSince = s.stageSince || L.todayISO();
+      const moves = L.planLeadStages(
+        { companies: S.all('companies'), deals: S.all('deals'), activities: S.all('activities') },
+        { since: stageSince, internalDomain: myEmailDomain() }
+      );
+      moves.forEach((m) => S.upsert('companies', Object.assign({ id: m.id }, m.patch), { silent: true }));
+      if (moves.length) {
+        S.saveSettings({ stageLog: moves.map((m) => ({ id: m.id, from: m.from, to: m.to, why: m.why, at: L.todayISO() })).concat(S.settings().stageLog || []).slice(0, 200) });
+        const names = moves.slice(0, 3).map((m) => `${(S.get('companies', m.id) || {}).name} → ${m.to}`).join(', ');
+        toast(`Lead stage${moves.length > 1 ? 's' : ''} updated from emails: ${names}${moves.length > 3 ? ` and ${moves.length - 3} more` : ''}.`);
+      }
+      if (!s.stageSince) S.saveSettings({ stageSince });
+    }
+    // Follow-ups now default to a week and a half (was a week).
+    if (Number(S.settings().followUpDays) === 7 && !S.settings().followUpDays10) S.saveSettings({ followUpDays: 10, followUpDays10: true });
+    if (Number(S.settings().followUpDays) === 0) return;
     const since = s.workflowSince || L.addDays(L.todayISO(), -7);
     const plan = L.planFollowUpTasks(
       { companies: S.all('companies'), contacts: S.all('contacts'), deals: S.all('deals'), activities: S.all('activities') },
-      { days: s.followUpDays, since, created: s.workflowCreated, internalDomain: myEmailDomain() }
+      { days: S.settings().followUpDays, since, created: s.workflowCreated, internalDomain: myEmailDomain() }
     );
     plan.add.forEach((t) => S.upsert('activities', t, { silent: true }));
     plan.complete.forEach((t) => S.upsert('activities', t, { silent: true }));
@@ -3040,7 +3057,8 @@
             <label>"Going stale" after (days)<input name="staleDays" type="number" value="${esc(s.staleDays)}" /></label>
             <label>House split % (firm keeps)<input name="houseSplitPct" type="number" step="0.1" value="${esc(s.houseSplitPct)}" /></label>
             <label>Daily outreach goal (Today list)<input name="outreachGoal" type="number" min="1" value="${esc(s.outreachGoal)}" /></label>
-            <label>Follow-up task after an initial email with no reply (days; 0 turns it off)<input name="followUpDays" type="number" min="0" value="${esc(s.followUpDays)}" /></label>
+            <label>Follow-up task after an email with no reply (days; 0 turns it off)<input name="followUpDays" type="number" min="0" value="${esc(s.followUpDays)}" /></label>
+            <label class="check"><input type="checkbox" name="autoLeadStages" ${s.autoLeadStages === false ? '' : 'checked'} /> Move lead stages from logged emails: first email → Initial Outreach, a second with no reply → Follow Up, a reply, meeting or connected call → Engaged</label>
             <label>Social posts per week goal<input name="postsPerWeek" type="number" min="0" value="${esc(s.postsPerWeek)}" /></label>
             <label>Your firm (for email templates)<input name="myFirm" value="${esc(s.myFirm)}" /></label>
             <label class="wide">Email signature (ends the recommended follow-up, weekly recap and market update drafts; {Signature} in a template)<textarea name="signature" rows="6">${esc(s.signature || '')}</textarea></label>
@@ -5362,6 +5380,8 @@
       const fd = new FormData(e.target);
       const patch = {};
       fd.forEach((v, k) => (patch[k] = ['brokerName', 'homeMarket', 'sheetSyncUrl', 'sheetSyncKey', 'researchTeam', 'hubspotBridgeUrl', 'hubspotBridgeKey', 'myFirm', 'signature'].includes(k) ? String(v).trim() : Number(v)));
+      if (e.target.elements.autoLeadStages) patch.autoLeadStages = e.target.elements.autoLeadStages.checked;
+      if ('followUpDays' in patch) patch.followUpDays10 = true;
       S.saveSettings(patch);
       toast('Settings saved.');
       if (e.target.id === 'settings-form-hubspot' && patch.hubspotBridgeUrl) syncHubSpot(true);

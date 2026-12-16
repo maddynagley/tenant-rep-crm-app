@@ -1448,7 +1448,10 @@
     });
     (payload.emails || []).forEach((rec) => {
       const p = rec.properties || {};
-      const inbound = p.hs_email_direction === 'INCOMING_EMAIL';
+      const fromAddr = String(p.hs_email_from_email || '').toLowerCase();
+      // Sent by someone at your firm (a partner's email you were copied on): outreach from your side, not a reply.
+      const fromUs = ownDomains.has(fromAddr.split('@')[1]);
+      const inbound = p.hs_email_direction === 'INCOMING_EMAIL' && !fromUs;
       const addrs = emails(inbound ? p.hs_email_from_email : p.hs_email_to_email);
       const id = 'hs-em-' + rec.id;
       if (skip.has(id)) return; // deleted in the CRM
@@ -1464,6 +1467,7 @@
         if (body && existing[id].body !== body) patch.body = body;
         if (!existing[id].dealId && dealFor(existing[id].companyId, rec)) patch.dealId = dealFor(existing[id].companyId, rec);
         if (replied && !RESPONDED.includes(existing[id].outcome)) patch.outcome = 'Replied';
+        if (existing[id].inbound && !inbound) Object.assign(patch, { inbound: false, subject: String(existing[id].subject || '').replace(/^Reply: /, ''), sentBy: fromAddr });
         const was = contactsById[existing[id].contactId];
         if (existing[id].contactId && (!was || was.companyId !== existing[id].companyId || ownDomains.has(String(was.email || '').toLowerCase().split('@')[1]))) patch.contactId = contactFor(rec, addrs, existing[id].companyId);
         upserts.push(patch);
@@ -1480,6 +1484,7 @@
           opens: inbound ? '' : opens,
           outcome: inbound ? '' : replied ? 'Replied' : 'No response',
           inbound: inbound || undefined,
+          sentBy: fromUs && p.hs_email_direction === 'INCOMING_EMAIL' ? fromAddr : undefined,
           dealThread: inPlay.has(companyId) || undefined,
           notes: stripHtml(p.hs_email_text).slice(0, 180),
           body: body || undefined,
@@ -3531,10 +3536,66 @@
   // before it) to a lead with no open deal creates a "send a follow-up" task `days` later. The task closes
   // itself once they reply or you reach out again. Only emails on or after `since` count, so loading old
   // history doesn't flood the list; `created` holds task ids already made, so deleted tasks stay deleted.
+  // Lead stages that follow the outreach logged (yours or a partner's, from HubSpot or typed in): the first
+  // email moves a New lead to Initial Outreach (status Contacted), a second email with no reply to Follow Up,
+  // and a reply, a meeting or a call that connected to Engaged. Stages only move forward, never past Engaged
+  // (Secured Lead stays your call), and Dead Leads, do-not-contact companies, clients and companies with an
+  // open deal are left alone. Only activity on or after `since` triggers a change; the 120 days before it are
+  // counted. Companies on a shared list move along that list's Status too. Returns [{ id, patch, from, to, why }].
+  const AUTO_STAGE_RANK = { New: 0, 'Initial Outreach': 1, 'Follow Up': 2, Engaged: 3 };
+  const LIST_STAGE_RANK = { '': 0, Researching: 0, 'Ready to contact': 0, 'Initial Outreach': 1, Contacted: 1, 'Follow Up': 2, Engaged: 3 };
+  function planLeadStages(data, opts) {
+    opts = opts || {};
+    const today = opts.today || todayISO();
+    const since = opts.since || today;
+    const open = new Set((data.deals || []).filter((d) => OPEN_STAGES.includes(d.stage)).map((d) => d.companyId));
+    const by = {};
+    (data.activities || []).forEach((a) => {
+      if (!a.companyId || !a.date || a.date > today || a.date < addDays(since, -120)) return;
+      if (!['Email', 'Call', 'Meeting'].includes(a.type) || a.workflow) return;
+      (by[a.companyId] = by[a.companyId] || []).push(a);
+    });
+    const out = [];
+    (data.companies || []).forEach((c) => {
+      const acts = by[c.id];
+      if (!acts || !acts.some((a) => a.date >= since)) return;
+      if (!isProspect(c) || doNotContact(c) || open.has(c.id) || ['Active Client', 'Past Client', 'Not a Fit'].includes(c.status)) return;
+      const stage = leadStage(c) || 'New';
+      if (!(stage in AUTO_STAGE_RANK)) return; // Secured Lead and Dead Lead are yours to change
+      const sent = acts.filter((a) => a.type === 'Email' && !a.inbound).sort((a, b) => a.date.localeCompare(b.date));
+      const reply = acts.find((a) => a.type === 'Email' && a.inbound);
+      const met = acts.find((a) => a.type === 'Meeting' || (a.type === 'Call' && ['Connected', 'Meeting booked'].includes(a.outcome)));
+      let to = stage;
+      let why = '';
+      if (reply || met) {
+        to = 'Engaged';
+        const a = reply || met;
+        why = reply ? `replied ${fmtDate(a.date)}` : a.type === 'Meeting' ? `meeting ${fmtDate(a.date)}` : `call connected ${fmtDate(a.date)}`;
+      } else if (sent.length >= 2) {
+        to = 'Follow Up';
+        why = `follow-up email ${fmtDate(sent[sent.length - 1].date)}`;
+      } else if (sent.length === 1) {
+        to = 'Initial Outreach';
+        why = `first email ${fmtDate(sent[0].date)}`;
+      }
+      const patch = {};
+      if (AUTO_STAGE_RANK[to] > AUTO_STAGE_RANK[stage]) patch.leadStage = to;
+      const status = to === 'Engaged' ? 'Engaged' : to === 'New' ? '' : 'Contacted';
+      if (patch.leadStage && status && ['', 'Target', 'Contacted', 'Nurture'].includes(c.status || '') && c.status !== status && !(c.status === 'Nurture' && status === 'Contacted')) patch.status = status;
+      // A company on a shared list (e.g. the Chamber sheet) moves along that list's Status as well.
+      if (c.listSync && Object.keys(c.listSync).length && to !== 'New') {
+        const cur = c.listStatus || '';
+        if (cur in LIST_STAGE_RANK && LIST_STAGE_RANK[to] > LIST_STAGE_RANK[cur]) patch.listStatus = to;
+      }
+      if (Object.keys(patch).length) out.push({ id: c.id, patch, from: stage, to, why });
+    });
+    return out;
+  }
+
   function planFollowUpTasks(data, opts) {
     opts = opts || {};
     const today = opts.today || todayISO();
-    const days = Math.max(1, parseNumber(opts.days) || 7);
+    const days = Math.max(1, parseNumber(opts.days) || 10);
     const since = opts.since || today;
     const created = new Set(opts.created || []);
     const companies = {};
@@ -3567,17 +3628,21 @@
         .sort((a, b) => a.date.localeCompare(b.date))[0];
     const add = [];
     const seen = new Set();
+    const haveIds = new Set(data.activities.map((t) => t.id));
     data.activities.forEach((e) => {
       if (e.type !== 'Email' || e.inbound || !e.companyId || !e.date || e.date < since || e.date > today) return;
       const c = companies[e.companyId];
       if (!c || openDeal.has(c.id) || e.dealId || internal.has(c.id) || !isProspect(c)) return;
       const id = 'wf-fu-' + c.id + '-' + e.date;
-      if (seen.has(id) || created.has(id)) return;
-      const prior = (byCompany[c.id] || []).some((a) => a.id !== e.id && a.date < e.date && a.date >= addDays(e.date, -60));
-      if (prior || RESPONDED.includes(e.outcome) || nextTouch(e)) return;
+      if (seen.has(id) || created.has(id) || haveIds.has(id)) return;
+      const before = (byCompany[c.id] || []).filter((a) => a.id !== e.id && a.date <= e.date && a.date >= addDays(e.date, -60) && (a.date < e.date || a.inbound));
+      // They answered, you met or talked, or this is the 3rd email with no reply: no automatic reminder.
+      const answered = before.some((a) => a.inbound || a.type === 'Meeting' || (a.type === 'Call' && RESPONDED.includes(a.outcome)));
+      const sent = before.filter((a) => a.type === 'Email' && !a.inbound).length;
+      if (answered || sent >= 2 || RESPONDED.includes(e.outcome) || nextTouch(e)) return;
       seen.add(id);
       const p = contactAt(e.contactId, c.id);
-      const due = addDays(e.date, days);
+      const due = addDays(e.date, sent ? Math.max(days, 14) : days);
       add.push({
         id,
         type: 'Task',
@@ -3586,7 +3651,7 @@
         companyId: c.id,
         contactId: p ? p.id : '',
         subject: 'Send follow-up email to ' + (p && p.firstName ? p.firstName + ' at ' : '') + c.name,
-        notes: `Automatic: no reply yet to "${String(e.subject || '').replace(/^Reply: /, '')}" sent ${fmtDate(e.date)}.`,
+        notes: `Automatic: no reply yet to "${String(e.subject || '').replace(/^Reply: /, '')}" sent ${fmtDate(e.date)}${e.sentBy ? ' by ' + e.sentBy : ''}${sent ? ' (follow-up ' + sent + ')' : ''}.`,
         workflow: 'follow-up',
         workflowEmailId: e.id,
         done: false,
@@ -5246,6 +5311,7 @@
     isMonthlyTotal,
     ACTIVITY_TYPES,
     planFollowUpTasks,
+    planLeadStages,
     PROPERTY_STATUSES,
     EXPIRATION_WINDOWS,
     COMPANY_IMPORT_ALIASES,
